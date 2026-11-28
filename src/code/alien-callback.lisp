@@ -45,6 +45,11 @@
                 :initial-element #'invalid-alien-callback)
   "An array of Lisp callback functions associated to aliens of the same index.")
 
+#+(and arm64 darwin)
+(defvar *swift-callback-condition* nil
+  "Last contained error from an experimental native Swift callback.
+Bind around a synchronous call to observe failures; the ABI returns zero words.")
+
 (define-load-time-global *free-alien-callback-indices*
     (make-hash-table :test #'equal)
   "A cache of free alien callback indices keyed by type specifier.")
@@ -80,6 +85,8 @@
                  index
                  (alien-fun-type-result-type alien-fun-type)
                  argument-types
+                 #+arm64
+                 (alien-fun-type-convention alien-fun-type)
                  #+x86
                  (if (eq (alien-fun-type-convention alien-fun-type) :stdcall)
                      (ceiling
@@ -153,11 +160,40 @@
 
 (defmacro alien-lambda2 (result-type typed-lambda-list &body body
                                                        &environment env)
-  (let* ((result-type
-           (alien-fun-type-result-type
-            (parse-alien-fun-type result-type typed-lambda-list env)))
+  (let* ((fun-type (parse-alien-fun-type result-type typed-lambda-list env))
+         (result-type (alien-fun-type-result-type fun-type))
          (arguments (mapcar #'first typed-lambda-list))
          (argument-specs (mapcar #'second typed-lambda-list)))
+    #+(and arm64 darwin)
+    (when (eq (alien-fun-type-convention fun-type) :swift)
+      ;; Only the native Swift proof's validated three-word signature is
+      ;; supported here. Capture the owner and contain errors (including
+      ;; result type errors) before writing any ABI result components.
+      (unless (= (length arguments) 1)
+        (error "Native Swift callbacks require exactly one UInt64 argument."))
+      (return-from alien-lambda2
+        `(let ((owner sb-thread:*current-thread*))
+           (lambda (args-pointer result-pointer)
+             (let ((args-sap (descriptor-sap args-pointer))
+                   (res-sap (descriptor-sap result-pointer)))
+               (multiple-value-bind (first second third)
+                   (handler-case
+                       (progn
+                         (unless (eq owner sb-thread:*current-thread*)
+                           (error "Native Swift callback requires its owning Lisp thread."))
+                         (let ((,(first arguments) (sap-ref-64 args-sap 0)))
+                           (multiple-value-bind (a b c) (locally ,@body)
+                             (check-type a (unsigned-byte 64))
+                             (check-type b (unsigned-byte 64))
+                             (check-type c (unsigned-byte 64))
+                             (values a b c))))
+                     (error (condition)
+                       (setf *swift-callback-condition* condition)
+                       (values 0 0 0)))
+                 (setf (sap-ref-64 res-sap 0) first
+                       (sap-ref-64 res-sap 8) second
+                       (sap-ref-64 res-sap 16) third)))
+             0))))
     (multiple-value-bind (body decls doc) (parse-body body t)
       `(lambda (args-pointer result-pointer)
          ,@(and doc (list doc))

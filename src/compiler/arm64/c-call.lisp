@@ -490,7 +490,13 @@
         (values (make-normal-tn *fixnum-primitive-type*)
                 stack-frame-size
                 (arg-tns)
-                (invoke-alien-type-method :result-tn result-type (make-result-state))
+                (if (eq (sb-alien::alien-fun-type-convention type) :swift)
+                    ;; Swift's frozen Words result is three independent
+                    ;; register components, never the C aggregate sret path.
+                    (loop for reg in (list nl0-offset nl1-offset nl2-offset)
+                          collect (make-wired-tn* 'unsigned-byte-64
+                                                 unsigned-reg-sc-number reg))
+                    (invoke-alien-type-method :result-tn result-type (make-result-state)))
                 ;; 5th value: T if large struct return (sret pointer passed as first arg)
                 large-struct-return-p)))))
 
@@ -628,6 +634,13 @@
   (:info function variadic)
   (:ignore results variadic lr))
 
+;; The validated trivial Swift subset uses the platform's foreign transition
+;; and preserved registers. Its result TNs are explicitly x0/x1/x2 above.
+;; Keep distinct VOP names so callers and disassembly expose this ABI choice.
+(define-vop (swift-call-out call-out))
+
+(define-vop (swift-call-out-named call-out-named))
+
 (define-vop (alloc-number-stack-space)
   (:info amount)
   (:result-types system-area-pointer)
@@ -667,7 +680,8 @@
   `(deref (sap-alien (sap+ ,sap ,offset) (* ,type))))
 
 #-sb-xc-host
-(defun alien-callback-assembler-wrapper (index result-type argument-types)
+(defun alien-callback-assembler-wrapper (index result-type argument-types
+                                       &optional convention)
   (labels ((make-tn (offset &optional (sc-name 'any-reg))
              (make-random-tn (sc-or-lose sc-name) offset))
            (argument-byte-size (type)
@@ -706,9 +720,11 @@
                                sum (round-up-to-word (argument-byte-size type))))
              ;; Return value slot count - enough for large struct if needed
              (return-slot-count
-               (if large-struct-return-p
+               (if (eq convention :swift)
+                   3
+                   (if large-struct-return-p
                    (ceiling (sb-alien::struct-classification-size result-classification) n-word-bytes)
-                   2)))
+                   2))))
       (setf frame-size (logandc2 (+ frame-size +number-stack-alignment-mask+)
                                  +number-stack-alignment-mask+))
       ;; Return value allocation size - must be 16-byte aligned for stack alignment
@@ -884,6 +900,9 @@
 
         ;; Result now on top of stack, put it in the right register
         (cond
+          ((eq convention :swift)
+           (inst ldp r0-tn r1-tn (@ nsp-tn))
+           (inst ldr r2-tn (@ nsp-tn 16)))
           ((or (alien-integer-type-p result-type)
                (alien-pointer-type-p result-type)
                (alien-type-= #.(parse-alien-type 'system-area-pointer nil)

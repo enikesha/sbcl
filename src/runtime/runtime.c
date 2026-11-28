@@ -618,8 +618,9 @@ parse_argv(struct memsize_options memsize_options,
 
 void dyndebug_init(void);
 
-int
-initialize_lisp(int argc, char *argv[], char *envp[])
+static int
+initialize_lisp_runtime(int argc, char *argv[], char *envp[],
+                        bool retain_main_thread)
 {
 #ifdef LISP_FEATURE_WIN32
     /* Exception handling support structure. Evil Win32 hack. */
@@ -818,9 +819,26 @@ initialize_lisp(int argc, char *argv[], char *envp[])
     core_string = core;
     posix_argv = options.argv;
 
-    create_main_lisp_thread(initfun.lispfun);
+    create_main_lisp_thread(initfun.lispfun, retain_main_thread);
     return 0;
 }
+
+int
+initialize_lisp(int argc, char *argv[], char *envp[])
+{
+    return initialize_lisp_runtime(argc, argv, envp, false);
+}
+
+#if defined(LISP_FEATURE_SB_LINKABLE_RUNTIME) && defined(LISP_FEATURE_ARM64) \
+    && defined(LISP_FEATURE_DARWIN)
+/* The host calls once on its main thread with a returning saved core. The
+ * runtime and the initial Lisp thread stay attached for the process lifetime. */
+int
+initialize_lisp_host(int argc, char *argv[], char *envp[])
+{
+    return initialize_lisp_runtime(argc, argv, envp, true);
+}
+#endif
 
 int lisp_gc_strategy_id() { return GC_STRATEGY_ID; }
 

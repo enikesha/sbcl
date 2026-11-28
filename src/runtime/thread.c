@@ -367,7 +367,7 @@ static void determine_native_stack_range(struct thread* th, void *stack_end)
 }
 #endif
 
-void create_main_lisp_thread(lispobj function) {
+void create_main_lisp_thread(lispobj function, bool retain_main_thread) {
 #ifdef LISP_FEATURE_WIN32
     InitializeCriticalSection(&all_threads_lock);
     InitializeCriticalSection(&recyclebin_lock);
@@ -416,8 +416,13 @@ void create_main_lisp_thread(lispobj function) {
 #else
     funcall0(function);
 #endif
-    // If we end up returning (when used as shared library), clean up the initial thread.
-    unregister_thread(th, NULL);
+    // On ARM64, call_into_lisp saved the Lisp stack pointers and restored
+    // the foreign state. A host can keep that state and the thread's TLS
+    // for subsequent calls from this same OS thread.
+    if (retain_main_thread)
+        gc_assert(foreign_function_call_active_p(th));
+    else
+        unregister_thread(th, NULL);
 }
 
 void sb_posix_after_fork() { // for use by sb-posix:fork

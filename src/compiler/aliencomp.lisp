@@ -1038,7 +1038,17 @@
         (when sret-tn
           (when-vop-existsp (:named sb-vm::set-struct-return-pointer)
             (vop sb-vm::set-struct-return-pointer call block sret-tn)))
-        (cond #+#.(cl:if (sb-c::vop-existsp :named sb-vm::call-out-named) '(and) '(or))
+        (cond
+              #+(and arm64 darwin)
+              ((eq (sb-alien::alien-fun-type-convention type) :swift)
+               (if (and (constant-lvar-p function) (stringp (lvar-value function)))
+                   (vop* sb-vm::swift-call-out-named call block
+                         (arg-operands) (result-operands)
+                         (lvar-value function) nil)
+                   (vop* sb-vm::swift-call-out call block
+                         ((lvar-tn call block function) arg-operands)
+                         (result-operands))))
+              #+#.(cl:if (sb-c::vop-existsp :named sb-vm::call-out-named) '(and) '(or))
               ((and (constant-lvar-p function) (stringp (lvar-value function)))
                (vop* call-out-named call block (arg-operands) (result-operands)
                      (lvar-value function)

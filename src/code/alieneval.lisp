@@ -1260,7 +1260,7 @@
 ;;; allowing them to be either stdcall or cdecl; null convention is
 ;;; appropriate here, as it is for specifying callbacks that could be
 ;;; accepted by foreign code both in cdecl and stdcall form.
-(def!type calling-convention () `(or null (member :stdcall :cdecl)))
+(def!type calling-convention () `(or null (member :stdcall :cdecl :swift)))
 
 ;;; Convention could be a values type class, stored at result-type.
 ;;; However, it seems appropriate only for epilogue-related
@@ -1313,11 +1313,26 @@
              (arg-types (if (integerp varargs)
                             (remove '&optional arg-types)
                             arg-types)))
+    ;; Experimental native Swift subset: UInt64 arguments and the register
+    ;; components of one frozen, trivial three-UInt64 result. Validate before
+    ;; parsing so managed Swift names get a boundary-specific diagnostic.
+    (when (eq calling-convention :swift)
+      #-(and arm64 darwin)
+      (error "Native Swift calls require ARM64 Darwin.")
+      (unless (and (not varargs)
+                   (member (length arg-types) '(1 2))
+                   (every (lambda (type) (equal type '(unsigned 64))) arg-types)
+                   (equal bare-result-type
+                          '(values (unsigned 64) (unsigned 64) (unsigned 64))))
+        (error "Unsupported native Swift signature: ~S -> ~S. Expected one or two UInt64 arguments and three UInt64 result components."
+               arg-types bare-result-type)))
     (make-alien-fun-type
      :convention calling-convention
      :result-type (let ((*values-type-okay* t))
                     (parse-alien-type bare-result-type env))
-     :varargs (or varargs *alien-fun-type-varargs-default*)
+     :varargs (if (eq calling-convention :swift)
+                  nil
+                  (or varargs *alien-fun-type-varargs-default*))
      :arg-types (mapcar (lambda (arg-type)
                           (parse-alien-type arg-type env))
                         (if (eql varargs t)
