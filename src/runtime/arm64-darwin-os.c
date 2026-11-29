@@ -1,6 +1,9 @@
 #include "thread.h"
 #include "gc.h"
 #include "code.h"
+#ifdef LISP_FEATURE_IOS
+#include <libkern/OSCacheControl.h>
+#endif
 
 void jit_patch(lispobj* address, lispobj value) {
     THREAD_JIT_WP(0);
@@ -22,7 +25,7 @@ void jit_copy_code_insts(lispobj dst, lispobj* src)
     free(src);
     // FINISH-FIXUPS didn't call SB-VM:SANCTIFY-FOR-EXECUTION
     // because the copy of the code on which it operates was only temporary.
-    __clear_cache(code, (lispobj*)code + nwords);
+    os_flush_icache((os_vm_address_t)code, nwords * sizeof(lispobj));
 }
 
 void jit_copy_code_constants(lispobj lispcode, lispobj constants)
@@ -75,9 +78,13 @@ void jit_patch_code(lispobj code, lispobj value, unsigned long index) {
 void
 os_flush_icache(os_vm_address_t address, os_vm_size_t length)
 {
+#ifdef LISP_FEATURE_IOS
+    sys_icache_invalidate(address, length);
+#else
     os_vm_address_t end_address
         = (os_vm_address_t)(((uintptr_t) address) + length);
     __clear_cache(address, end_address);
+#endif
 }
 
 void
