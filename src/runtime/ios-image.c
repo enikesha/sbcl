@@ -51,11 +51,12 @@ enum image_slot_kind {
 };
 
 struct loaded_range {
-    uword_t canonical, signed_text;
+    uword_t object, canonical, signed_text;
     size_t length;
 };
 
 static struct loaded_range *loaded_ranges;
+static struct loaded_range *canonical_ranges;
 static size_t loaded_count;
 
 static bool contains(uword_t start, size_t len, uword_t addr, size_t size)
@@ -191,16 +192,24 @@ static uword_t mapped_address(const struct ios_saved_space *spaces, size_t count
 
 static uword_t translate_pc(uword_t pc, bool to_signed)
 {
+    const struct loaded_range *ranges = to_signed ? canonical_ranges : loaded_ranges;
     size_t lo = 0, hi = loaded_count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        const struct loaded_range *range = &loaded_ranges[mid];
+        const struct loaded_range *range = &ranges[mid];
         uword_t from = to_signed ? range->canonical : range->signed_text;
         if (pc < from) hi = mid;
         else if (pc - from >= range->length) lo = mid + 1;
         else return (to_signed ? range->signed_text : range->canonical) + (pc - from);
     }
     return pc;
+}
+
+static int compare_canonical_ranges(const void *left, const void *right)
+{
+    uword_t a = ((const struct loaded_range*)left)->canonical;
+    uword_t b = ((const struct loaded_range*)right)->canonical;
+    return (a > b) - (a < b);
 }
 
 uword_t ios_image_core_pc(uword_t pc) { return translate_pc(pc, false); }
@@ -273,8 +282,10 @@ void ios_image_install(const struct ios_saved_space *spaces, size_t count,
         check_protection(spaces[i].mapped, spaces[i].size,
                          VM_PROT_READ | VM_PROT_WRITE, VM_PROT_EXECUTE, false);
 
-    loaded_ranges = checked_malloc(header->range_count * sizeof *loaded_ranges);
-    uword_t canonical_end = 0, signed_end = 0;
+    size_t range_bytes = header->range_count * sizeof *loaded_ranges;
+    loaded_ranges = checked_malloc(range_bytes);
+    canonical_ranges = checked_malloc(range_bytes);
+    uword_t staged_end = 0, signed_end = 0;
     for (size_t i = 0; i < header->range_count; ++i) {
         const struct image_range *row = &rows[i];
         if (!row->length || row->staged_text < row->object
@@ -284,7 +295,7 @@ void ios_image_install(const struct ios_saved_space *spaces, size_t count,
             lose("Invalid iOS image code range %zu", i);
         uword_t object = mapped_address(spaces, count, row->object, 2 * N_WORD_BYTES);
         uword_t canonical = mapped_address(spaces, count, row->staged_text, row->length);
-        if (object < canonical_end || row->linked_offset < signed_end)
+        if (row->object < staged_end || row->linked_offset < signed_end)
             lose("Overlapping iOS image code ranges");
         struct code *code = (void*)object;
         int nwords = code_total_nwords(code);
@@ -293,9 +304,16 @@ void ios_image_install(const struct ios_saved_space *spaces, size_t count,
             || mapped_address(spaces, count, row->object, (size_t)nwords * N_WORD_BYTES) != object
             || instruction_bytes(code) != row->length)
             lose("Mismatched canonical iOS code object in range %zu", i);
-        loaded_ranges[i] = (struct loaded_range){canonical, text + row->linked_offset, row->length};
-        canonical_end = canonical + row->length;
+        loaded_ranges[i] = (struct loaded_range){object, canonical, text + row->linked_offset, row->length};
+        staged_end = row->staged_text + row->length;
         signed_end = row->linked_offset + row->length;
+    }
+    memcpy(canonical_ranges, loaded_ranges, range_bytes);
+    qsort(canonical_ranges, header->range_count, sizeof *canonical_ranges, compare_canonical_ranges);
+    for (size_t i = 1; i < header->range_count; ++i) {
+        const struct loaded_range *previous = &canonical_ranges[i - 1];
+        if (canonical_ranges[i].object < previous->canonical + previous->length)
+            lose("Overlapping restored iOS code objects");
     }
 
     /* Resolve every slot into temporary storage before mutating the image. */
