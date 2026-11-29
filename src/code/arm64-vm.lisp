@@ -137,7 +137,7 @@
         (setf (context-register context lexenv-offset) fun-addr)
         (set-context-pc context entry)))))
 
-#+darwin-jit
+#+darwin-code-pages
 (progn
   (define-alien-routine jit-patch
     void

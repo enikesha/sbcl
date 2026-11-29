@@ -759,7 +759,7 @@ of specialized arrays is supported."
             (t
              vector)))))
 
-#+darwin-jit
+#+darwin-code-pages
 (defun make-static-code-vector (length initial-contents)
   "Allocate vector of LENGTH elements in static space. Only allocation
 of specialized arrays is supported."

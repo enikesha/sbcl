@@ -49,7 +49,7 @@
 
 ;;; Point FUN's 'self' slot to FUN.
 ;;; FUN must be pinned when calling this.
-#-darwin-jit ; done entirely by C for #+darwin-jit
+#-darwin-code-pages ; done entirely by C for #+darwin-jit
 (defmacro assign-simple-fun-self (fun)
   `(let* ((fun ,fun)
           (self
@@ -108,7 +108,7 @@
                #-linkage-space other-fixups)
          ;; Assign all SIMPLE-FUN-SELF slots unless #+darwin-jit in which case the simple-funs
          ;; are assigned by jit_memcpy_codeblob()
-         #-darwin-jit
+         #-darwin-code-pages
          (dotimes (i (code-n-entries code-obj))
            (let ((fun (%code-entry-point code-obj i)))
              (assign-simple-fun-self fun)
@@ -121,7 +121,7 @@
          ;; And finally, make the memory range executable.
          ;; x86 doesn't need it, and darwin-jit doesn't do it because the
          ;; temporary object is not executable.
-         #-(or x86 x86-64 darwin-jit) (sb-vm:sanctify-for-execution code-obj)
+         #-(or x86 x86-64 darwin-code-pages) (sb-vm:sanctify-for-execution code-obj)
          nil))
 
   (defun apply-fasl-fixups (code-obj fixups index count real-code-obj
@@ -179,7 +179,7 @@
        (n-boxed-words (length constants))
        (boxed-data
         ;; <header, boxed_size, debug_info, fixups> are absent from the simple-vector
-        (or #+darwin-jit
+        (or #+darwin-code-pages
             (make-array (- n-boxed-words sb-vm:code-constants-offset) :initial-element 0)))
        (const-patch-start-index sb-vm:code-constants-offset)
        ;; Ensure existence of FDEFNs before allocating code. This potentially reduces
@@ -218,11 +218,11 @@
     ;; Don't need code pinned now
     ;; (It will implicitly be pinned on the conservatively scavenged backends)
     (flet (((setf code-header-ref) (new-val code-obj i)
-             #+darwin-jit
+             #+darwin-code-pages
              (declare (ignore code-obj))
-             #+darwin-jit
+             #+darwin-code-pages
              (setf (svref boxed-data (- i sb-vm:code-constants-offset)) new-val)
-             #-darwin-jit
+             #-darwin-code-pages
              (setf (code-header-ref code-obj i) new-val)))
       (declare (inline (setf code-header-ref)))
       (let* ((entries (ir2-component-entries 2comp))
@@ -251,7 +251,7 @@
                   (setf (code-header-ref code-obj index)
                         (%coerce-name-to-fun payload)))))))))
 
-      #+darwin-jit (assign-code-constants code-obj boxed-data))
+      #+darwin-code-pages (assign-code-constants code-obj boxed-data))
 
     (sb-fasl::possibly-log-new-code code-obj "core")))
 
@@ -368,7 +368,7 @@
   ;; before the debug-info is set.
   (sb-thread:barrier (:write)))
 
-#+darwin-jit
+#+darwin-code-pages
 (defun assign-code-constants (code data)
   (let* ((sb-vm::*pinned-objects* ; Pin DATA plus every element of it.
           (list* code data (nconc (coerce data 'list) sb-vm::*pinned-objects*))))

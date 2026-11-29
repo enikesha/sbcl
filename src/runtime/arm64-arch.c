@@ -387,6 +387,9 @@ void arch_write_linkage_table_entry(int index, void *target_addr, int datap)
                      + (char*)ALIEN_LINKAGE_SPACE_START;
   char* data = group_base + minor_index * N_WORD_BYTES;
   *(uword_t*)data = (uword_t)target_addr;
+#ifdef SBCL_IOS_IMAGE
+  (void)datap;
+#else
   uint32_t* inst_ptr = (void*)(group_base + entries_per_group * N_WORD_BYTES
                                + minor_index * 8);
   if (datap) {
@@ -398,6 +401,7 @@ void arch_write_linkage_table_entry(int index, void *target_addr, int datap)
       inst_ptr[1] = 0xD61F0000u | (LINKAGE_TEMP_REG << 5); // br reg
       os_flush_icache((os_vm_address_t)inst_ptr, 8);
   }
+#endif
   THREAD_JIT_WP(1);
 }
 

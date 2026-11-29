@@ -60,7 +60,14 @@ extern void bind_variable(lispobj symbol, lispobj value,void *thread);
 extern void unbind(void *thread);
 extern void unbind_to_here(lispobj *bsp,void *thread);
 
-#if defined LISP_FEATURE_ARM64 || defined LISP_FEATURE_PPC64 || \
+#if defined SBCL_IOS_IMAGE
+extern uword_t ios_image_signed_pc(uword_t pc);
+extern uword_t ios_image_core_pc(uword_t pc);
+# define FUN_SELF_FIXNUM_TAGGED 1
+# define fun_self_from_baseptr(fun) ios_image_signed_pc((uword_t)(fun)->insts)
+# define fun_self_from_taggedptr(fun) ios_image_signed_pc((fun) - FUN_POINTER_LOWTAG + 2*N_WORD_BYTES)
+# define fun_taggedptr_from_self(self) (ios_image_core_pc(self) - 2*N_WORD_BYTES + FUN_POINTER_LOWTAG)
+#elif defined LISP_FEATURE_ARM64 || defined LISP_FEATURE_PPC64 || \
     defined LISP_FEATURE_X86 || defined LISP_FEATURE_X86_64
 # define FUN_SELF_FIXNUM_TAGGED 1
 # define fun_self_from_baseptr(simple_fun) (lispobj)simple_fun->insts

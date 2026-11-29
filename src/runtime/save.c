@@ -390,7 +390,7 @@ void save_to_filehandle(FILE *file, char *filename, lispobj init_function,
                  core_start_pos,
                  core_compression_level), ++count;
 #endif
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
     output_space(file,
                  STATIC_CODE_CORE_SPACE_ID,
                  (lispobj *)STATIC_CODE_SPACE_START,

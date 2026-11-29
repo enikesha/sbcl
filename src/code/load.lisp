@@ -1038,7 +1038,7 @@
            ;; applying fixups calls %CODE-ENTRY-POINT, so we have to do this before that.
            (setf (%code-debug-info ,code-var) ,debug-info-var)
            ,fixup)))
-    #+darwin-jit
+    #+darwin-code-pages
     `(with-pinned-objects (,code-var ,debug-info-var)
        ;; DEBUG-INFO is pinned so that after assigning it into the temporary
        ;; block of memory, the off-heap word which is invisible to GC remains valid.
@@ -1052,7 +1052,7 @@
          (alien-funcall (extern-alien "jit_copy_code_insts" (function void unsigned unsigned))
                         (get-lisp-obj-address ,code-var)
                         temp-copy)))
-    #-darwin-jit
+    #-darwin-code-pages
     `(with-pinned-objects (,code-var) ,@body)))
 
 (define-load-time-global *show-new-code* nil)
@@ -1127,8 +1127,8 @@
         ;; Boxed constants can be assigned only after figuring out where the range
         ;; of implicitly tagged words is, which requires knowing how many functions
         ;; are in the code component, which requires reading the code trailer.
-        #+darwin-jit (sb-c::assign-code-constants code (subseq stack ptr (+ ptr n-constants)))
-        #-darwin-jit
+        #+darwin-code-pages (sb-c::assign-code-constants code (subseq stack ptr (+ ptr n-constants)))
+        #-darwin-code-pages
         (let* ((header-index sb-vm:code-constants-offset)
                (stack-index ptr))
             (declare (type index header-index stack-index))

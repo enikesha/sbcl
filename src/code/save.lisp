@@ -82,22 +82,28 @@
        sb-kernel::*gc-epoch*)
   #'equalp)
 
-(defun start-lisp (toplevel callable-exports)
-  (if callable-exports
-      (named-lambda %start-lisp ()
-        (reinit t)
-        (dolist (export callable-exports)
-          (sb-alien::initialize-alien-callable-symbol export)))
-      (named-lambda %start-lisp ()
-        (handling-end-of-the-world
-          (reinit t)
-          (funcall toplevel)))))
+(defun start-lisp (toplevel callable-exports hosted)
+  (cond (callable-exports
+         (named-lambda %start-lisp ()
+           (reinit t)
+           (dolist (export callable-exports)
+             (sb-alien::initialize-alien-callable-symbol export))))
+        (hosted
+         (named-lambda %start-lisp ()
+           (reinit t)
+           (funcall toplevel)))
+        (t
+         (named-lambda %start-lisp ()
+           (handling-end-of-the-world
+             (reinit t)
+             (funcall toplevel))))))
 
 (defun save-lisp-and-die (core-file-name &key
                                          (toplevel nil toplevel-supplied)
                                          (executable nil)
                                          (save-runtime-options nil)
                                          (callable-exports ())
+                                         (hosted nil)
                                          (purify t)
                                          (root-structures ())
                                          (environment-name "auxiliary")
@@ -148,6 +154,12 @@ The following &KEY arguments are defined:
     should be present as global symbols in the symbol table of the
     runtime before the saved core is loaded. When this list is
     non-empty, the :TOPLEVEL argument cannot be supplied.
+
+- :HOSTED
+
+    Call the supplied :TOPLEVEL after reinitializing the saved image, and
+    return to the embedding host when it returns. Requires an explicit
+    :TOPLEVEL and a core file saved without :EXECUTABLE.
 
 - :PURIFY
 
@@ -231,6 +243,8 @@ sufficiently motivated to do lengthy fixes."
   #-elf "")
   (declare (ignore environment-name))
   (declare (ignorable root-structures))
+  (when (and hosted (or (not toplevel-supplied) callable-exports executable))
+    (error ":HOSTED requires :TOPLEVEL and is incompatible with :EXECUTABLE and :CALLABLE-EXPORTS."))
   (unless toplevel-supplied
     (setq toplevel #'toplevel-init))
   (when (and callable-exports toplevel-supplied)
@@ -258,7 +272,7 @@ sufficiently motivated to do lengthy fixes."
              (if value 1 0)))
       (let ((name (native-namestring (physicalize-pathname core-file-name)
                                      :as-file t))
-            (startfun (start-lisp toplevel callable-exports)))
+            (startfun (start-lisp toplevel callable-exports hosted)))
         (deinit)
         #+generational
         (progn

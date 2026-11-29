@@ -1,11 +1,17 @@
 #include "thread.h"
 #include "gc.h"
 #include "code.h"
+#ifdef SBCL_IOS_IMAGE
+#include "ios-image.h"
+#endif
 #ifdef LISP_FEATURE_IOS
 #include <libkern/OSCacheControl.h>
 #endif
 
 void jit_patch(lispobj* address, lispobj value) {
+#ifdef SBCL_IOS_IMAGE
+    ios_image_require_writable(address, sizeof *address);
+#endif
     THREAD_JIT_WP(0);
     *address = value;
     THREAD_JIT_WP(1);
@@ -13,6 +19,9 @@ void jit_patch(lispobj* address, lispobj value) {
 
 void jit_copy_code_insts(lispobj dst, lispobj* src)
 {
+#ifdef SBCL_IOS_IMAGE
+    lose("Runtime code generation requested by the iOS image runtime");
+#endif
     lispobj* aligned_src = (lispobj*)(src + ((uword_t)src & N_WORD_BYTES)); // align up
     struct code* code = (struct code*)(dst-OTHER_POINTER_LOWTAG);
     int nwords = code_total_nwords(code);
@@ -35,6 +44,9 @@ void jit_copy_code_constants(lispobj lispcode, lispobj constants)
     struct vector* v = VECTOR(constants);
     gc_assert(header_widetag(v->header) == SIMPLE_VECTOR_WIDETAG);
     gc_assert(find_page_index((void*)code) >= 0);
+#ifdef SBCL_IOS_IMAGE
+    ios_image_require_writable(&code->constants, vector_len(v) * N_WORD_BYTES);
+#endif
 
     sigset_t mask;
     block_blockable_signals(&mask);
@@ -47,12 +59,18 @@ void jit_copy_code_constants(lispobj lispcode, lispobj constants)
 }
 
 void jit_memcpy(void* dst, void* src, size_t n) {
+#ifdef SBCL_IOS_IMAGE
+    ios_image_require_writable(dst, n);
+#endif
     THREAD_JIT_WP(0);
     memcpy(dst, src, n);
     THREAD_JIT_WP(1);
 }
 
 void jit_patch_code(lispobj code, lispobj value, unsigned long index) {
+#ifdef SBCL_IOS_IMAGE
+    ios_image_require_writable(native_pointer(code) + index, N_WORD_BYTES);
+#endif
     /* It is better not to the touch a card mark if the object is off-heap,
      * though it's not terribly important any more */
     if (find_page_index((void*)code) >= 0) {

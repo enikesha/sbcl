@@ -31,7 +31,11 @@ sh make-config.sh "$@" --check-host-lisp || exit $?
 
 if [ -f output/ios-config ]; then
     sh make-host-1.sh
-    "$GNUMAKE" -C src/runtime libsbcl.a
+    "$GNUMAKE" $SBCL_MAKE_JOBS -C src/runtime libsbcl.a
+    if [ "$ios_image" = yes ]; then
+        "$GNUMAKE" -C src/runtime ios-core-abi
+        sh make-host-2.sh
+    fi
     exit 0
 fi
 

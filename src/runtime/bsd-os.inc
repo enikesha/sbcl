@@ -25,6 +25,9 @@ os_alloc_gc_space(int space_id, int attributes, os_vm_address_t addr, os_vm_size
         protection = OS_VM_PROT_ALL;
     }
 
+#elif defined(SBCL_IOS_IMAGE)
+    protection = OS_VM_PROT_READ | OS_VM_PROT_WRITE;
+
 #elif defined(LISP_FEATURE_DARWIN_JIT)
     if (jit) {
         if (jit == 2)

@@ -276,7 +276,7 @@ bool gc_managed_heap_space_p(lispobj addr)
 #ifdef LISP_FEATURE_PERMGEN
         || (PERMGEN_SPACE_START <= addr && addr < (lispobj)permgen_space_free_pointer)
 #endif
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
         || (STATIC_CODE_SPACE_START <= addr && addr < STATIC_CODE_SPACE_END)
 #endif
         )
@@ -324,7 +324,10 @@ void* load_core_bytes(int fd, os_vm_offset_t offset, os_vm_address_t addr, os_vm
     os_vm_address_t actual;
     int protection = 0, sharing = MAP_PRIVATE;
 
-#ifdef LISP_FEATURE_DARWIN_JIT
+#if defined(SBCL_IOS_IMAGE)
+    (void)is_readonly_space;
+    protection = OS_VM_PROT_READ | OS_VM_PROT_WRITE;
+#elif defined(LISP_FEATURE_DARWIN_JIT)
     protection = OS_VM_PROT_READ | (is_readonly_space ?  OS_VM_PROT_EXECUTE : OS_VM_PROT_WRITE);
 #else
     /* If mapping to an OS-chosen address, then the assumption is that we're not going to

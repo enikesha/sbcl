@@ -173,7 +173,7 @@
   `(progn (replace ,sequence ,v :start1 ,start :end1 ,end) ,v))
 
 ;;; from kernel.lisp
-#-darwin-jit
+#-darwin-code-pages
 (progn
 (declaim (inline (setf code-header-ref)))
 (defun (setf code-header-ref) (value code index)

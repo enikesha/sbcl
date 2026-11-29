@@ -68,22 +68,34 @@
 # define CAST_SIZEOF
 #endif
 
+#ifdef SBCL_CROSS_GROVEL
+/* In a cross build, have the target compiler render its constant expressions
+ * as immediate operands in assembly comments, without running a target tool. */
+#define GROVEL_TEXT(...) __asm__ volatile("// SBCL-GROVEL text " #__VA_ARGS__)
+#define printf(...) GROVEL_TEXT(__VA_ARGS__)
+#define GROVEL_TYPE(format, type) \
+    __asm__ volatile("// SBCL-GROVEL type %c0 %c1 " #format \
+                     : : "i" ((type)-1 < (type)0), "i" (8 * sizeof(type)))
+#define DEFTYPE(lispname,cname) \
+    GROVEL_TYPE("(define-alien-type " lispname " ({} {}))\n", cname)
+#define DEFSLOT(lispname,cname) \
+    GROVEL_TYPE("\n          (" #lispname " ({} {}))", __typeof__(bar.cname))
+#define GROVEL_NUMBER(kind, name, number) \
+    __asm__ volatile("// SBCL-GROVEL " #kind " %c0 " #name : : "i" (number))
+#define defconstant(name, number) GROVEL_NUMBER(unsigned, name, (unsigned long)(number))
+#define defconstant_neg(name, number) GROVEL_NUMBER(signed, name, (long)(number))
+#define deferrno(name, number) GROVEL_NUMBER(signed, name, (int)(number))
+#define defsignal(name, number) GROVEL_NUMBER(unsigned, name, (unsigned long)(number))
+#else
 #define DEFTYPE(lispname,cname) { cname foo; \
     printf("(define-alien-type " lispname " (%s %lu))\n", \
            (((foo=-1)<0) ? "signed" : "unsigned"), (8LU * CAST_SIZEOF (sizeof foo))); }
 
-#define DEFSTRUCT(lispname,cname,body) { cname bar; \
-    printf("(define-alien-type nil\n  (struct %s", #lispname); \
-    body; \
-    printf("))\n"); }
 #define DEFSLOT(lispname,cname) \
     printf("\n          (%s (%s %lu))", \
            #lispname, \
            (((bar.cname=-1)<0) ? "signed" : "unsigned"), \
            (8LU * CAST_SIZEOF (sizeof bar.cname)))
-
-#define DEFCONSTANT(lispname,cname) \
-  if (cname<0) defconstant_neg(lispname, cname); else defconstant(lispname,cname)
 
 void defconstant(char* lisp_name, unsigned long unix_number) {
     printf("(defconstant %s %lu) ; #x%lx\n", lisp_name, unix_number, unix_number);
@@ -120,15 +132,25 @@ void defsignal(char* lisp_name, unsigned long unix_number)
 {
     defconstant(lisp_name, unix_number);
 }
+#endif
+
+#define DEFSTRUCT(lispname,cname,body) { cname bar; \
+    printf("(define-alien-type nil\n  (struct " #lispname); \
+    body; \
+    printf("))\n"); }
+#define DEFCONSTANT(lispname,cname) \
+  if (cname<0) defconstant_neg(lispname, cname); else defconstant(lispname,cname)
 
 int
-main(int argc, char __attribute__((unused)) *argv[])
+main(int __attribute__((unused)) argc, char __attribute__((unused)) *argv[])
 {
+#ifndef SBCL_CROSS_GROVEL
     /* don't need no steenking command line arguments */
     if (1 != argc) {
         fprintf(stderr, "argh! command line argument(s)\n");
         exit(1);
     }
+#endif
 
     /* don't need no steenking hand-editing */
     printf(

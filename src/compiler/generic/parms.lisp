@@ -65,8 +65,8 @@
                ((:text-space-size  text-space-size*))
                (small-space-size #x100000)
                ((:read-only-space-size ro-space-size)
-                #+darwin-jit small-space-size
-                #-darwin-jit 0))
+                #+darwin-code-pages small-space-size
+                #-darwin-code-pages 0))
   (declare (ignorable dynamic-space-start*)) ; might be unused in make-host-2
   (declare (ignorable fixedobj-space-start* text-space-start* text-space-size*)) ; ditto
   (flet ((defconstantish (relocatable symbol value)
@@ -88,7 +88,7 @@
                    #+(and sb-safepoint (not x86-64))
                    (safepoint ,(symbol-value '+backend-page-bytes+))
                    (static ,small-space-size)
-                   #+darwin-jit (static-code ,small-space-size)))
+                   #+darwin-code-pages (static-code ,small-space-size)))
          (ptr small-spaces-start)
          (small-space-forms
           (mapcan

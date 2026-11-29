@@ -804,7 +804,7 @@ error otherwise.")
                (tune lf internals)
                (tune lf externals)))
         ;; The APROPOS-LIST R/O scan optimization is inadmissible if no R/O space
-        #-darwin-jit
+        #-darwin-code-pages
         (setf (symtbl-modified externals) nil
               (symtbl-modified internals) nil)))))
 

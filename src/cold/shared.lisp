@@ -346,6 +346,11 @@
           (pushnew :sb-devel sb-xc:*features*))
         (when (target-featurep :immobile-space)
           (pushnew :immobile-code sb-xc:*features*))
+        ;; iOS images are prepared by an executing macOS runtime. Both builds
+        ;; use the Darwin code layout and compiler conventions; only the build
+        ;; host is allowed to map and write executable code.
+        (when (target-featurep '(:or :darwin-jit :ios-image))
+          (pushnew :darwin-code-pages sb-xc:*features*))
         ;; Per POSIX 2.9.8 (Application-Managed Thread Stacks), specifying a stack range
         ;; via pthread_attr_setstack grants the pthreads implementation permanent ownership:
         ;; "the region of memory cannot be freed, nor can it be later specified as the stack

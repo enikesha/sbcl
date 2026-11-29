@@ -2938,9 +2938,9 @@ Legal values for OFFSET are -4, -8, -12, ..."
          (space (or #+immobile-code *immobile-text*
                     ;; If there is a read-only space, use it, else use static space.
                     (if (> sb-vm:read-only-space-end
-                           #-darwin-jit sb-vm:read-only-space-start
+                           #-darwin-code-pages sb-vm:read-only-space-start
                            ;; Always use read-only space on darwin-jit.
-                           #+darwin-jit 0)
+                           #+darwin-code-pages 0)
                         *read-only*
                         *static*)))
          (asm-code
@@ -4414,7 +4414,7 @@ INDEX   LINK-ADDR       FNAME    FUNCTION  NAME
         ;; code-debug-info stores the name->addr hashtable.
         ;; It's wrapped in a cons so that read-only space points to static-space
         ;; and not to dynamic space. #-darwin-jit doesn't need this hack.
-        #+darwin-jit
+        #+darwin-code-pages
         (write-wordindexed *assembler-routines* sb-vm:code-debug-info-slot
                            (let ((z (make-fixnum-descriptor 0)))
                              (cold-cons z z *static*)))

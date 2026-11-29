@@ -21,7 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
 
 void prepare_readonly_space(__attribute__((unused)) int purify,
                             __attribute__((unused)) int print) {}

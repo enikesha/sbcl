@@ -970,11 +970,11 @@
       ;; Now that the segment is done, convert it to a static
       ;; vector we can point foreign code to.
       (let* ((buffer (sb-assem:segment-buffer segment))
-             (vector #-darwin-jit
+             (vector #-darwin-code-pages
                      (make-static-vector (length buffer)
                                          :element-type '(unsigned-byte 8)
                                          :initial-contents buffer)
-                     #+darwin-jit
+                     #+darwin-code-pages
                      (make-static-code-vector (length buffer)
                                               buffer))
              (sap (vector-sap vector)))

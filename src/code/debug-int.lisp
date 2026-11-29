@@ -642,13 +642,23 @@
                  (word (int-sap pc)))))))
       (unless (= base-ptr 0) (%make-lisp-obj (logior base-ptr other-pointer-lowtag))))))
 
+#+ios-image
+(defun canonical-code-pc (pc)
+  (int-sap (sb-alien:alien-funcall
+            (sb-alien:extern-alien "ios_image_core_pc"
+                                   (function sb-alien:unsigned sb-alien:unsigned))
+            (sap-int pc))))
+
 (defun compute-lra-data-from-pc (pc)
   (declare (type system-area-pointer pc))
   ;; While theoretically we should inhibit GC any time we search the heap,
   ;; in practice this function can only be called for code that is somewhere
   ;; on the stack, and therefore conservatively pinned.
   (let ((code (code-header-from-pc pc)))
-    (values (if code (sap- pc (code-instructions code)) nil)
+    (values (if code
+                (sap- (#+ios-image canonical-code-pc #-ios-image identity pc)
+                      (code-instructions code))
+                nil)
             code)))
 
 #+(or x86 x86-64)
@@ -996,7 +1006,8 @@
   ;; The precisely GCed backends would be a lot more correct with respect to
   ;; debug-related stuff if we just never move code that is on-stack.
   (let ((pc-offset (with-pinned-objects (code)
-                     (sap- pc (code-instructions code))))
+                     (sap- (#+ios-image canonical-code-pc #-ios-image identity pc)
+                           (code-instructions code))))
         (code-size (%code-text-size code)))
     (values pc-offset (<= 0 pc-offset code-size) code-size)))
 
@@ -3731,9 +3742,9 @@
             (compute-lra-data-from-pc real-lra)
           (setf (code-header-ref code-object real-lra-slot) code)
           (setf (code-header-ref code-object (1+ real-lra-slot)) offset))
-        #-darwin-jit
+        #-darwin-code-pages
         (system-area-ub8-copy src-start 0 dst-start 0 length)
-        #+darwin-jit
+        #+darwin-code-pages
         (sb-vm::jit-memcpy dst-start src-start length)
         #-(or x86 x86-64)
         (sanctify-for-execution code-object)

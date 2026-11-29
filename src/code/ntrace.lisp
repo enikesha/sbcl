@@ -866,7 +866,7 @@ functions when called with no arguments."
   (declare (ignorable code bit))
   ;; there are no bits to spare in a 32-bit header word,
   ;; and with darwin-jit it's not worth the extra complexity
-  #+(and 64-bit (not darwin-jit))
+  #+(and 64-bit (not darwin-code-pages))
   (with-pinned-objects (code)
     (let ((sap (int-sap (get-lisp-obj-address code))))
       ;; NB: This is not threadsafe on machines that don't promise that

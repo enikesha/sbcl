@@ -11,6 +11,18 @@
 
 ;;;; Generalizing over SIMPLE-FUN, CLOSURE, and FUNCALLABLE-INSTANCEs
 
+#+ios-image
+(defun %closure-fun (closure)
+  (with-pinned-objects (closure)
+    (let* ((slot (- (* sb-vm:closure-fun-slot sb-vm:n-word-bytes) sb-vm:fun-pointer-lowtag))
+           (self (sap-ref-word (int-sap (get-lisp-obj-address closure)) slot))
+           (pc (sb-alien:alien-funcall
+                (sb-alien:extern-alien "ios_image_core_pc"
+                                       (function sb-alien:unsigned sb-alien:unsigned))
+                self)))
+      (%make-lisp-obj (+ pc sb-vm:fun-pointer-lowtag
+                         (- (* sb-vm:simple-fun-insts-offset sb-vm:n-word-bytes)))))))
+
 ;;; Underlying SIMPLE-FUN
 (defun %fun-fun (function)
   (declare (function function))

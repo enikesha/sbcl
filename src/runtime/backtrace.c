@@ -69,6 +69,9 @@ lispobj asm_routine_name(char* pc, struct hash_table* ht)
 lispobj
 debug_function_name_from_pc (struct code* code, void *pc)
 {
+#ifdef SBCL_IOS_IMAGE
+    pc = (void*)ios_image_core_pc((uword_t)pc);
+#endif
     struct compiled_debug_info *di;
 
     if (instancep(code->debug_info))
@@ -77,7 +80,7 @@ debug_function_name_from_pc (struct code* code, void *pc)
         return (lispobj)NULL;
 
     if (pc >= (void*)asm_routines_start && pc < (void*)asm_routines_end) {
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
         return asm_routine_name(pc, (struct hash_table *)(CONS(code->debug_info)->car));
 #else
         return asm_routine_name(pc, (struct hash_table *)di);

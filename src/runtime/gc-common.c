@@ -371,6 +371,11 @@ extern int pin_all_dynamic_space_code;
 static struct code *
 trans_code(struct code *code)
 {
+#ifdef SBCL_IOS_IMAGE
+    uword_t pc = (uword_t)code_text_start(code);
+    if (ios_image_signed_pc(pc) != pc)
+        lose("Cannot move the canonical metadata of linked iOS code");
+#endif
     gc_dcheck(!pin_all_dynamic_space_code);
     /* if object has already been transported, just return pointer */
     if (forwarding_pointer_p((lispobj *)code)) {
@@ -1992,6 +1997,9 @@ sword_t scav_code_blob(lispobj *object, lispobj header);
 lispobj *
 component_ptr_from_pc(char *pc)
 {
+#ifdef SBCL_IOS_IMAGE
+    pc = (char*)ios_image_core_pc((uword_t)pc);
+#endif
     /* This will safely look in one or both codeblob trees and/or the
      * sorted array of immobile text pages. Failing those, it'll perform
      * the usual linear scan of generation 1 and up pages. In any case
@@ -2013,6 +2021,9 @@ component_ptr_from_pc(char *pc)
 /// knowing the function's index into the entry-point vector.
 lispobj simple_fun_name_from_pc(char *pc, lispobj** pfun)
 {
+#ifdef SBCL_IOS_IMAGE
+    pc = (char*)ios_image_core_pc((uword_t)pc);
+#endif
     struct code* code = (void*)component_ptr_from_pc(pc);
     if (!code) return 0; // not in lisp heap
     char *insts = code_text_start(code);
@@ -2961,7 +2972,11 @@ zero_range_with_mmap(os_vm_address_t addr, os_vm_size_t length) {
     // Replace the mapping using MAP_FIXED (even though the man page says "Use of this
     // option is discouraged") which avoids succumbing to the vulnerability of unmap/remap.
     // Other BSD variants can do this but I don't know which they are.
+#ifdef SBCL_IOS_IMAGE
+    void *new_addr = mmap(addr, length, OS_VM_PROT_READ | OS_VM_PROT_WRITE,
+#else
     void *new_addr = mmap(addr, length, OS_VM_PROT_ALL,
+#endif
                           MAP_ANON|MAP_PRIVATE|MAP_FIXED|MAP_NORESERVE,
                           -1, 0);
     if (new_addr != addr) lose("zero_range_with_mmap: page moved, %p ==> %p", addr, new_addr);

@@ -359,7 +359,7 @@
 ;;;; linkage fixups
 
 (defun %asm-routine-table (code-obj)
-   (#+darwin-jit car #-darwin-jit identity (%code-debug-info code-obj)))
+   (#+darwin-code-pages car #-darwin-code-pages identity (%code-debug-info code-obj)))
 
 (defun calc-asm-routine-bounds ()
   (loop for v being each hash-value of (%asm-routine-table *assembler-routines*)
@@ -374,7 +374,10 @@
 
 (defun get-asm-routine (name &aux (code *assembler-routines*))
   (awhen (the list (gethash (the symbol name) (%asm-routine-table code)))
-    (sap-int (sap+ (code-instructions code) (car it)))))
+    (let ((pc (sap-int (sap+ (code-instructions code) (car it)))))
+      #+ios-image
+      (alien-funcall (extern-alien "ios_image_signed_pc" (function unsigned unsigned)) pc)
+      #-ios-image pc)))
 
 (defun asm-routine-index-from-addr (addr)
   (let* ((code *assembler-routines*)
@@ -396,7 +399,7 @@
          (count (length vector))
          (offsets (make-array (1+ count) :element-type '(unsigned-byte 16)))
          (ht (make-hash-table))) ; keys are symbols
-    (#+darwin-jit rplaca #-darwin-jit setf (%code-debug-info code) ht)
+    (#+darwin-code-pages rplaca #-darwin-code-pages setf (%code-debug-info code) ht)
     (setf sb-c::*asm-routine-offsets* offsets)
     (dotimes (i count)
       (destructuring-bind (name . offset) (svref vector i)

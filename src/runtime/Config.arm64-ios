@@ -3,9 +3,28 @@
 include Config.arm64-darwin
 
 ifneq ($(MAKECMDGOALS),clean)
+ifeq ($(SBCL_IOS_STAGING),yes)
+# Keep the target genesis headers and build ID, and use macOS VM services
+# when executing the cross-compiled Lisp to prepare a saved image.
+CC = xcrun --sdk macosx clang -target arm64-apple-macos14.0
+CPPFLAGS += -DLISP_FEATURE_DARWIN_JIT
+else
 include ../../output/ios-config
 
 # Set the compiler driver here so the target and SDK apply to C, assembly,
 # dependency generation, and objects outside src/runtime (including TLSF).
 CC = xcrun --sdk $(IOS_SDK) clang -target $(IOS_TARGET) -isysroot "$(IOS_SYSROOT)"
+ifdef LISP_FEATURE_IOS_IMAGE
+CPPFLAGS += -DSBCL_IOS_IMAGE
+OS_SRC += ios-image.c
+endif
+
+.PHONY: ios-core-abi
+ios-core-abi:
+	$(CC) $(CPPFLAGS) -O2 -S -DSBCL_CROSS_GROVEL \
+	  ../../tools-for-build/grovel-headers.c -o ../../output/grovel-headers.s
+	python3 ../../tools-for-build/grovel-headers-from-asm.py \
+	  ../../output/grovel-headers.s > ../../output/stuff-groveled-from-headers.lisp.tmp
+	mv ../../output/stuff-groveled-from-headers.lisp.tmp ../../output/stuff-groveled-from-headers.lisp
+endif
 endif

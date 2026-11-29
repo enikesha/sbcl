@@ -1,6 +1,14 @@
 /* -*- Mode: C -*- */
 
-#ifdef TRACE_MMAP_SYSCALLS
+#ifdef SBCL_IOS_IMAGE
+
+void* ios_image_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
+int ios_image_mprotect(void *addr, size_t len, int prot);
+#define sbcl_mmap ios_image_mmap
+#define sbcl_munmap munmap
+#define sbcl_mprotect ios_image_mprotect
+
+#elif defined TRACE_MMAP_SYSCALLS
 
 #define sbcl_mmap traced_mmap
 #define sbcl_munmap traced_munmap

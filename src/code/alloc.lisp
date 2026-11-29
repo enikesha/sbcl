@@ -53,7 +53,7 @@
                :format-control
                "Not enough room left in static space to allocate vector."))))
 
-#+darwin-jit
+#+darwin-code-pages
 (defun allocate-static-code-vector (widetag length words)
   (declare (type (unsigned-byte #.n-widetag-bits) widetag)
            (type index words length))

@@ -72,7 +72,7 @@
 (define-symbol-macro sb-vm:alien-linkage-space-start
     (extern-alien "ALIEN_LINKAGE_SPACE_START" unsigned))
 
-#+darwin-jit
+#+darwin-code-pages
 (define-alien-variable ("static_code_space_free_pointer" sb-vm:*static-code-space-free-pointer*)
   system-area-pointer)
 

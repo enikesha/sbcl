@@ -50,6 +50,7 @@ fancy=false
 some_options=false
 android=false
 ios_sdk=""
+ios_image=no
 if [ -z "$ANDROID_API" ]; then
     ANDROID_API=21
 fi
@@ -86,6 +87,9 @@ do
       --ios-sdk=)
         $optarg_ok || bad_option "--ios-sdk requires iphoneos or iphonesimulator"
         ios_sdk=$optarg
+        ;;
+      --ios-image)
+        ios_image=yes
         ;;
       --xc-host=)
         $optarg_ok && SBCL_XC_HOST=$optarg
@@ -227,7 +231,10 @@ Options:
   --ios-sdk=<name>    Configure an ARM64 iOS runtime archive (iOS 17.0).
 
       Use iphoneos or iphonesimulator. make.sh stops after building
-      src/runtime/libsbcl.a.
+      src/runtime/libsbcl.a unless --ios-image is also given.
+
+  --ios-image         Also build output/cold-sbcl.core using the selected
+                      iOS SDK. Requires --ios-sdk and Python 3.
 
   --xc-host=<string>   Specify the Common Lisp compilation host.
 
@@ -272,6 +279,10 @@ Options:
 
 EOF
   exit 1
+fi
+
+if [ "$ios_image" = yes ] && [ -z "$ios_sdk" ]; then
+    bad_option "--ios-image requires --ios-sdk"
 fi
 
 mkdir -p output
@@ -527,6 +538,10 @@ IOS_SYSROOT = $ios_sysroot
 EOF
     WITH_FEATURES="$WITH_FEATURES :sb-linkable-runtime"
     WITHOUT_FEATURES="$WITHOUT_FEATURES :darwin-jit"
+    if [ "$ios_image" = yes ]; then
+        WITH_FEATURES="$WITH_FEATURES :ios-image"
+    fi
+    echo "ios_image=$ios_image" >> output/build-config
 fi
 
 if $android
@@ -910,10 +925,14 @@ if [ `uname` = "SunOS" ] ; then
 fi
 
 if [ -n "$SOURCE_DATE_EPOCH" ]; then
-  echo '"'hostname-id-"$SOURCE_DATE_EPOCH"'"' > output/build-id.inc
+  build_id=hostname-id-"$SOURCE_DATE_EPOCH"
 else
-  echo '"'`hostname`-`id -un`-`date +%Y-%m-%d-%H-%M-%S`'"' > output/build-id.inc
+  build_id=$(hostname)-$(id -un)-$(date +%Y-%m-%d-%H-%M-%S)
 fi
+if [ "$ios_image" = yes ]; then
+  build_id=$build_id-$ios_sdk
+fi
+printf '"%s"\n' "$build_id" > output/build-id.inc
 
 if [ -n "$SBCL_HOST_LOCATION" ]; then
     echo //setting up host configuration

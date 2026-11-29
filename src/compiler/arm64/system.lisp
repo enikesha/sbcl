@@ -205,6 +205,7 @@
     (inst sub ndescr ndescr (- other-pointer-lowtag fun-pointer-lowtag))
     (inst add func code ndescr)))
 
+#-ios-image
 (define-vop (%closure-fun)
   (:translate %closure-fun)
   (:args (function :scs (descriptor-reg)))

@@ -30,6 +30,9 @@
 #include <unistd.h>
 
 #include "os.h"
+#ifdef SBCL_IOS_IMAGE
+#include "ios-image.h"
+#endif
 #include "runtime.h"
 #include "globals.h"
 #include "core.h"
@@ -44,6 +47,12 @@
 #include "genesis/symbol.h"
 
 #include <errno.h>
+
+#if defined(LISP_FEATURE_IOS_IMAGE) && !defined(SBCL_IOS_IMAGE)
+/* During staging the native entry and its core address are identical. */
+uword_t ios_image_core_pc(uword_t pc) { return pc; }
+uword_t ios_image_signed_pc(uword_t pc) { return pc; }
+#endif
 
 #ifdef LISP_FEATURE_SB_CORE_COMPRESSION
 # include <zstd.h>
@@ -1291,7 +1300,7 @@ void gc_load_corefile_ptes(core_entry_elt_t n_ptes,
 #if defined LISP_FEATURE_X86 || defined LISP_FEATURE_X86_64
     tune_asm_routines_for_microarch();
 #endif
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
     if (!static_code_space_free_pointer)
         static_code_space_free_pointer = (lispobj *)STATIC_CODE_SPACE_START;
 #endif
@@ -1455,6 +1464,9 @@ load_core_file(char *file, os_vm_offset_t file_offset, int merge_core_pages)
         exit(1);
     }
 
+#ifdef SBCL_IOS_IMAGE
+    ios_image_validate_file(fd, file_offset);
+#endif
     lseek(fd, file_offset, SEEK_SET);
     header = calloc(os_vm_page_size, 1);
 
@@ -1481,7 +1493,7 @@ load_core_file(char *file, os_vm_offset_t file_offset, int merge_core_pages)
         {PERMGEN_CORE_SPACE_ID, PERMGEN_SPACE_SIZE | 1, 0,
          PERMGEN_SPACE_START, &permgen_space_free_pointer},
 #endif
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
         {STATIC_CODE_CORE_SPACE_ID, 0, 0, STATIC_CODE_SPACE_START, &static_code_space_free_pointer},
 #endif
 #ifdef LISP_FEATURE_IMMOBILE_SPACE
@@ -1541,6 +1553,10 @@ load_core_file(char *file, os_vm_offset_t file_offset, int merge_core_pages)
                 lose("GC strategy mismatch: runtime uses %d, core built for %d",
                      GC_STRATEGY_ID, (int)ptr[0]);
             patch_card_marking_instructions = compute_card_table_size(ptr[1]);
+#ifdef SBCL_IOS_IMAGE
+            if (patch_card_marking_instructions)
+                lose("iOS card marking cannot patch linked instructions");
+#endif
             // ptr[2] (address of NIL) can be ignored
             stringlen = ptr[3];
             ptr += 4; remaining_len -= 4;
@@ -1586,6 +1602,19 @@ load_core_file(char *file, os_vm_offset_t file_offset, int merge_core_pages)
             initfun.lispfun = adjust_word(&adj, initfun.lispfun);
             break;
         case END_CORE_ENTRY_TYPE_CODE:
+#ifdef SBCL_IOS_IMAGE
+            ;
+            const struct ios_saved_space image_spaces[] = {
+                {spaces[READ_ONLY_CORE_SPACE_ID].base, READ_ONLY_SPACE_START,
+                 (uword_t)read_only_space_free_pointer - READ_ONLY_SPACE_START},
+                {spaces[STATIC_CORE_SPACE_ID].base, STATIC_SPACE_START,
+                 (uword_t)static_space_free_pointer - STATIC_SPACE_START},
+                {spaces[DYNAMIC_CORE_SPACE_ID].base, DYNAMIC_SPACE_START,
+                 dynamic_space_highwatermark() - DYNAMIC_SPACE_START}
+            };
+            ios_image_install(image_spaces, sizeof image_spaces / sizeof *image_spaces,
+                              initfun.lispfun, initfun.c_linkage_vector);
+#endif
             free(header);
             close(fd);
 #ifdef LISP_FEATURE_SB_THREAD
@@ -1621,7 +1650,7 @@ load_core_file(char *file, os_vm_offset_t file_offset, int merge_core_pages)
 char* get_asm_routine_by_name(const char* name, int *index)
 {
     struct code* code = (struct code*)asm_routines_start;
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
     lispobj ht = CONS(code->debug_info)->car;
 #else
     lispobj ht = code->debug_info;

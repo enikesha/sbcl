@@ -105,7 +105,7 @@ static inline bool is_in_static_space(void* ptr) {
     return (uword_t)ptr >= STATIC_SPACE_START && (lispobj*)ptr < static_space_free_pointer;
 }
 
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
 extern lispobj *static_code_space_free_pointer;
 #endif
 
@@ -129,7 +129,7 @@ extern lispobj *fixedobj_free_pointer;
 #define T_SYMBOL_SLOTS_END (T_SYMBOL_SLOTS_START+SYMBOL_SIZE)
 #endif
 
-#ifdef LISP_FEATURE_DARWIN_JIT
+#ifdef LISP_FEATURE_DARWIN_CODE_PAGES
 #define STATIC_CODE_SPACE_SIZE (STATIC_CODE_SPACE_END - STATIC_CODE_SPACE_START)
 #endif
 

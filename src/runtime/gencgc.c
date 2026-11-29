@@ -2066,6 +2066,9 @@ static void impart_mark_stickiness(lispobj word)
 
 static void NO_SANITIZE_MEMORY preserve_pointer(os_context_register_t word, void* arg)
 {
+#ifdef SBCL_IOS_IMAGE
+    word = ios_image_core_pc(word);
+#endif
     int contextp = arg == (void*)1;
     page_index_t page = find_page_index((void*)word);
     if (page < 0) {

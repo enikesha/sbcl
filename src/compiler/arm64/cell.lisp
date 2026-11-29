@@ -671,7 +671,7 @@
 (define-full-reffer code-header-ref * 0 other-pointer-lowtag
   (descriptor-reg any-reg) * code-header-ref)
 
-#-darwin-jit
+#-darwin-code-pages
 (define-vop (code-header-set)
   (:translate code-header-set)
   (:args (object :scs (descriptor-reg))

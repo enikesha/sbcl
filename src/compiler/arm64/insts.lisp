@@ -3503,11 +3503,18 @@
                                   (ldb (byte 2 0) low)
                                   (ldb (byte 19 2) low)
                                   (gpr-offset dest))
+                ;; Use the shifted form even for zero in a staged iOS
+                ;; image so the exporter can recognize the reserved load.
+                #+ios-image
+                (emit-add-sub-imm segment +64-bit-size+ (if negative #b10 #b00)
+                                  1 shift12 (gpr-offset dest) (gpr-offset dest))
                 (assemble (segment vop)
+                  #-ios-image
                   (if negative
                       (inst sub dest dest high)
                       (inst add dest dest high))
                   (inst ldr dest (@ dest)))))
+            #-ios-image
             (one-instruction-emitter (segment position)
               (emit-ldr-literal segment
                                 #b01
@@ -3516,6 +3523,7 @@
                                      (the (signed-byte 19)
                                           (ash (compute-delta position) -2)))
                                 (reg-offset dest)))
+            #-ios-image
             (multi-instruction-maybe-shrink (segment chooser posn magic-value)
               (declare (ignore chooser))
               (let ((delta (compute-delta posn magic-value)))
@@ -3523,6 +3531,9 @@
                   (emit-back-patch segment 4
                                    #'one-instruction-emitter)
                   t))))
+     #+ios-image
+     (emit-back-patch segment 12 #'multi-instruction-emitter)
+     #-ios-image
      (emit-chooser
       segment 12 2
       #'multi-instruction-maybe-shrink
