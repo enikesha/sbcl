@@ -49,6 +49,7 @@ perform_host_lisp_check=no
 fancy=false
 some_options=false
 android=false
+ios_sdk=""
 if [ -z "$ANDROID_API" ]; then
     ANDROID_API=21
 fi
@@ -81,6 +82,10 @@ do
         ;;
       --arch=)
         $optarg_ok && SBCL_ARCH=$optarg
+        ;;
+      --ios-sdk=)
+        $optarg_ok || bad_option "--ios-sdk requires iphoneos or iphonesimulator"
+        ios_sdk=$optarg
         ;;
       --xc-host=)
         $optarg_ok && SBCL_XC_HOST=$optarg
@@ -218,6 +223,11 @@ Options:
   --arch=<string>      Specify the architecture to build for.
 
       Mainly for doing x86 builds on x86-64.
+
+  --ios-sdk=<name>    Configure an ARM64 iOS runtime archive (iOS 17.0).
+
+      Use iphoneos or iphonesimulator. make.sh stops after building
+      src/runtime/libsbcl.a.
 
   --xc-host=<string>   Specify the Common Lisp compilation host.
 
@@ -489,6 +499,36 @@ if [ "$sbcl_arch" = "" ] ; then
     exit 1
 fi
 
+if [ -n "$ios_sdk" ]; then
+    case $ios_sdk in
+        iphoneos)        ios_suffix=;          ios_simulator=0 ;;
+        iphonesimulator) ios_suffix=-simulator; ios_simulator=1 ;;
+        *) bad_option "Unsupported iOS SDK: $ios_sdk" ;;
+    esac
+    if [ "$sbcl_os:$uname_arch:$sbcl_arch:$android" != darwin:arm64:arm64:false ]; then
+        bad_option "The iOS runtime archive requires an ARM64 macOS host and ARM64 target"
+    fi
+    ios_target=arm64-apple-ios17.0$ios_suffix
+    ios_sysroot=$(xcrun --sdk "$ios_sdk" --show-sdk-path)
+    # The configuration below assumes the ARM64 iOS ABI. Check it using the
+    # target SDK without running any target code on the macOS host.
+    xcrun --sdk "$ios_sdk" clang -target "$ios_target" -isysroot "$ios_sysroot" \
+          -x c -fsyntax-only -DEXPECT_SIMULATOR=$ios_simulator - <<'EOF'
+#include <TargetConditionals.h>
+#if !TARGET_OS_IOS || TARGET_OS_SIMULATOR != EXPECT_SIMULATOR || \
+    !TARGET_CPU_ARM64 || !TARGET_RT_LITTLE_ENDIAN
+#error Unexpected iOS target ABI
+#endif
+EOF
+    cat > output/ios-config <<EOF
+IOS_SDK = $ios_sdk
+IOS_TARGET = $ios_target
+IOS_SYSROOT = $ios_sysroot
+EOF
+    WITH_FEATURES="$WITH_FEATURES :sb-linkable-runtime"
+    WITHOUT_FEATURES="$WITHOUT_FEATURES :darwin-jit"
+fi
+
 if $android
 then
     case $sbcl_arch in
@@ -675,31 +715,39 @@ case "$sbcl_os" in
         ;;
     darwin)
         printf ' :unix :bsd :darwin :mach-o' >> $ltf
-        darwin_version=`uname -r`
-        darwin_version_major=${DARWIN_VERSION_MAJOR:-${darwin_version%%.*}}
-        if (( 10 > $darwin_version_major )) || [ $sbcl_arch = "ppc" ]; then
-            printf ' :use-darwin-posix-semaphores' >> $ltf
-        else
-            printf ' :os-provides-pthread-setname-np' >> $ltf
-        fi
-        if (( $darwin_version_major >= 15 )); then
-            printf ' :os-provides-clock-gettime' >> $ltf
-        fi
-        if [ $sbcl_arch = "x86-64" ]; then
-            if (( 8 < $darwin_version_major )); then
-	        printf ' :inode64' >> $ltf
-            fi
-            printf ' :gcc-tls' >> $ltf
-        fi
-        if [ $sbcl_arch = "arm64" ]; then
-            printf ' :darwin-jit :gcc-tls' >> $ltf
-        fi
-        if $android; then
-            echo "Android build is unsupported on darwin"
-        fi
         link_or_copy $sbcl_arch-darwin-os.h target-arch-os.h
         link_or_copy bsd-os.h target-os.h
-        link_or_copy Config.$sbcl_arch-darwin Config
+        if [ -n "$ios_sdk" ]; then
+            printf ' :ios :gcc-tls :os-provides-clock-gettime :os-provides-pthread-setname-np' >> $ltf
+            if [ "$ios_simulator" = 1 ]; then
+                printf ' :ios-simulator' >> $ltf
+            fi
+            link_or_copy Config.arm64-ios Config
+        else
+            darwin_version=`uname -r`
+            darwin_version_major=${DARWIN_VERSION_MAJOR:-${darwin_version%%.*}}
+            if (( 10 > $darwin_version_major )) || [ $sbcl_arch = "ppc" ]; then
+                printf ' :use-darwin-posix-semaphores' >> $ltf
+            else
+                printf ' :os-provides-pthread-setname-np' >> $ltf
+            fi
+            if (( $darwin_version_major >= 15 )); then
+                printf ' :os-provides-clock-gettime' >> $ltf
+            fi
+            if [ "$sbcl_arch" = "x86-64" ]; then
+                if (( 8 < $darwin_version_major )); then
+                    printf ' :inode64' >> $ltf
+                fi
+                printf ' :gcc-tls' >> $ltf
+            fi
+            if [ "$sbcl_arch" = "arm64" ]; then
+                printf ' :darwin-jit :gcc-tls' >> $ltf
+            fi
+            if $android; then
+                echo "Android build is unsupported on darwin"
+            fi
+            link_or_copy Config.$sbcl_arch-darwin Config
+        fi
         ;;
     sunos)
         printf ' :unix :sunos :elf' >> $ltf

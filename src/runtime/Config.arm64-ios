@@ -1,0 +1,11 @@
+# -*- makefile -*- for the C-level run-time support for SBCL on ARM64 iOS
+
+include Config.arm64-darwin
+
+ifneq ($(MAKECMDGOALS),clean)
+include ../../output/ios-config
+
+# Set the compiler driver here so the target and SDK apply to C, assembly,
+# dependency generation, and objects outside src/runtime (including TLSF).
+CC = xcrun --sdk $(IOS_SDK) clang -target $(IOS_TARGET) -isysroot "$(IOS_SYSROOT)"
+endif

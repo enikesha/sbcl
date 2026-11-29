@@ -29,6 +29,12 @@ sh make-config.sh "$@" --check-host-lisp || exit $?
 . output/prefix.def
 . output/build-config
 
+if [ -f output/ios-config ]; then
+    sh make-host-1.sh
+    "$GNUMAKE" -C src/runtime libsbcl.a
+    exit 0
+fi
+
 build_started=`date`
 echo "//Starting build: $build_started"
 # Apparently option parsing succeeded. Print out the results.
