@@ -135,6 +135,9 @@ Common runtime options:\n\
   --version                  Print version information and exit.\n\
   --core <filename>          Use the specified core file instead of the default.\n\
   --core-fd <fd>             Read the --core file from this open descriptor.\n\
+  --core-offset <n>          With --core-fd, the core starts at this page-aligned\n\
+                               byte offset in the file.\n\
+  --core-length <n>          With --core-offset, the core's length in bytes.\n\
   --dynamic-space-size <MiB> Size of reserved dynamic space in megabytes.\n\
   --control-stack-size <MiB> Size of reserved control stack in megabytes.\n\
   --tls-limit                Maximum number of thread-local symbols.\n\
@@ -340,13 +343,53 @@ parse_core_fd_arg(char *arg)
     return (int)res;
 }
 
+static os_vm_offset_t
+parse_core_range_arg(char *arg, char *arg_name)
+{
+    char *tail;
+    long long res;
+
+    errno = 0;
+    res = strtoll(arg, &tail, 10);
+    if (arg == tail || tail[0] || errno == ERANGE)
+        lose("%s argument is not a byte count: %s", arg_name, arg);
+    if (res < 0)
+        lose("%s argument is negative: %s", arg_name, arg);
+    return (os_vm_offset_t)res;
+}
+
 /* --core supplies the name that Lisp reports for a core read through
- * --core-fd, so the descriptor alone is not enough. */
+ * --core-fd, so the descriptor alone is not enough. A core range names
+ * part of the --core-fd file, so it needs the descriptor and both ends. */
 static void
-check_core_fd_has_core(bool core_option_seen)
+check_core_options(bool core_option_seen, os_vm_offset_t core_offset)
 {
     if (core_fd >= 0 && !core_option_seen)
         lose("--core-fd requires --core");
+    if (core_offset >= 0 && core_length < 0)
+        lose("--core-offset requires --core-length");
+    if (core_length >= 0 && core_offset < 0)
+        lose("--core-length requires --core-offset");
+    if (core_offset >= 0 && core_fd < 0)
+        lose("--core-offset and --core-length require --core-fd");
+}
+
+/* The kernel maps the core's spaces from the --core-fd file, so the range
+ * has to start on a page and lie within the file. */
+static void
+check_core_range(os_vm_offset_t offset)
+{
+    struct stat info;
+
+    if (offset % os_reported_page_size)
+        lose("--core-offset %lld is not a multiple of the page size %d",
+             (long long)offset, (int)os_reported_page_size);
+    if (fstat(core_fd, &info) < 0)
+        lose("could not stat the --core-fd file");
+    if (core_length == 0 || core_length > info.st_size
+        || offset > info.st_size - core_length)
+        lose("--core-offset %lld and --core-length %lld are outside the %lld-byte --core-fd file",
+             (long long)offset, (long long)core_length, (long long)info.st_size);
 }
 
 #ifdef LISP_FEATURE_WIN32
@@ -413,6 +456,8 @@ struct cmdline_options {
      **argv;
     bool disable_lossage_handler_p;
     int merge_core_pages;
+    /* The --core-offset argument, or -1. */
+    os_vm_offset_t core_offset;
 };
 
 static int is_memsize_arg(char *argv[], int argi, int argc, int *merge_core_pages)
@@ -466,6 +511,7 @@ parse_argv(struct memsize_options memsize_options,
 #endif
     bool debug_environment_p = 0;
     int merge_core_pages = -1;
+    os_vm_offset_t core_offset = -1;
 
     int argi = 1;
     int n_consumed;
@@ -560,16 +606,32 @@ parse_argv(struct memsize_options memsize_options,
                     lose("missing descriptor for --core-fd argument");
                 core_fd = parse_core_fd_arg(argv[argi]);
                 ++argi;
+            } else if (0 == strcmp(arg, "--core-offset")) {
+                if (core_offset >= 0)
+                    lose("more than one --core-offset specified");
+                ++argi;
+                if (argi >= argc)
+                    lose("missing byte offset for --core-offset argument");
+                core_offset = parse_core_range_arg(argv[argi], "--core-offset");
+                ++argi;
+            } else if (0 == strcmp(arg, "--core-length")) {
+                if (core_length >= 0)
+                    lose("more than one --core-length specified");
+                ++argi;
+                if (argi >= argc)
+                    lose("missing byte count for --core-length argument");
+                core_length = parse_core_range_arg(argv[argi], "--core-length");
+                ++argi;
             } else if (0 == strcmp(arg, "--help")) {
                 /* I think this is the (or a) usual convention: upon
                  * seeing "--help" we immediately print our help
                  * string and exit, ignoring everything else. */
-                check_core_fd_has_core(core_option_seen);
+                check_core_options(core_option_seen, core_offset);
                 print_help();
                 exit(0);
             } else if (0 == strcmp(arg, "--version")) {
                 /* As in "--help" case, I think this is expected. */
-                check_core_fd_has_core(core_option_seen);
+                check_core_options(core_option_seen, core_offset);
                 print_version();
                 exit(0);
             } else if ((n_consumed = is_memsize_arg(argv, argi, argc, &merge_core_pages))) {
@@ -595,7 +657,7 @@ parse_argv(struct memsize_options memsize_options,
                 break;
             }
         }
-        check_core_fd_has_core(core_option_seen);
+        check_core_options(core_option_seen, core_offset);
         /* This is where we strip out those options that we handle. We
          * also take this opportunity to make sure that we don't find
          * an out-of-place "--end-runtime-options" option. */
@@ -651,6 +713,7 @@ parse_argv(struct memsize_options memsize_options,
     o.argv = sbcl_argv;
     o.disable_lossage_handler_p = disable_lossage_handler_p;
     o.merge_core_pages = merge_core_pages;
+    o.core_offset = core_offset;
     return o;
 }
 
@@ -787,7 +850,13 @@ initialize_lisp_runtime(int argc, char *argv[], char *envp[],
         fflush(stdout);
     }
 
-    if (embedded_core_offset == 0) {
+    if (options.core_offset >= 0) {
+        /* The host named the core's range in the --core-fd file, which
+         * need not end with an embedded-core trailer. As with a found
+         * trailer, the range doesn't change the decisions made above. */
+        check_core_range(options.core_offset);
+        embedded_core_offset = options.core_offset;
+    } else if (embedded_core_offset == 0) {
         /* Here we make a last attempt at recognizing an embedded core,
          * so that a file with an embedded core is a valid argument to
          * --core.  We take care that any decisions on special behaviour
@@ -810,6 +879,7 @@ initialize_lisp_runtime(int argc, char *argv[], char *envp[],
         = load_core_file(core, embedded_core_offset, options.merge_core_pages);
     if (!initfun.lispfun) lose("couldn't find initial function");
     core_fd = -1; // loading is done, and the host may close it once we return
+    core_length = -1;
 
 #if defined(SVR4) || defined(__linux__) || defined(__NetBSD__) || defined(__HAIKU__)
     tzset();

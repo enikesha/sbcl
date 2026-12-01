@@ -93,6 +93,7 @@ open_binary(char *filename, int mode)
 }
 
 int core_fd = -1;
+os_vm_offset_t core_length = -1;
 
 /* Open the core file named by --core. With --core-fd, return a duplicate of
  * that descriptor, positioned at the start, and never open the path. Callers

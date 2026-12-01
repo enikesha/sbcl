@@ -61,6 +61,10 @@ extern os_vm_offset_t search_core_file_for_embedded_core(char *core);
  * named by --core is read from duplicates of it and its path is not opened.
  * It is valid only until the core is loaded; the host may then close it. */
 extern int core_fd;
+/* The length given with --core-length, or -1. When set, the core is the
+ * range of this many bytes at --core-offset in the --core-fd file, and
+ * the file is not searched for an embedded-core trailer. */
+extern os_vm_offset_t core_length;
 
 /* arbitrary string identifying this build, embedded in .core files to
  * prevent people mismatching a runtime built e.g. with :SB-SHOW

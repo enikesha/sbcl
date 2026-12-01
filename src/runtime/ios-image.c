@@ -7,6 +7,7 @@
 #include "globals.h"
 #include "gc.h"
 #include "code.h"
+#include "core.h"
 #include "interr.h"
 #include "ios-image.h"
 #include "genesis/symbol.h"
@@ -147,9 +148,11 @@ static const struct image_header *image_header(void)
     return header;
 }
 
+/* The companion is the --core-length range at offset when the host gave
+ * one, such as a core linked into the app executable, and the whole file
+ * otherwise. */
 void ios_image_validate_file(int fd, os_vm_offset_t offset)
 {
-    if (offset) lose("iOS image companion must be a standalone core");
     check_protection((uword_t)sbcl_image_map_start,
                      section_size(sbcl_image_map_start, sbcl_image_map_end),
                      VM_PROT_READ, VM_PROT_WRITE, true);
@@ -168,11 +171,14 @@ void ios_image_validate_file(int fd, os_vm_offset_t offset)
     struct stat info;
     if (fstat(fd, &info) < 0 || !S_ISREG(info.st_mode))
         lose("Could not stat iOS image companion");
+    off_t start = core_length >= 0 ? offset : 0;
+    off_t end = core_length >= 0 ? offset + core_length : info.st_size;
     CC_SHA256_CTX digest;
     unsigned char bytes[16384], actual[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256_Init(&digest);
-    for (off_t pos = 0; pos < info.st_size;) {
-        ssize_t count = pread(fd, bytes, sizeof bytes, pos);
+    for (off_t pos = start; pos < end;) {
+        size_t want = end - pos < (off_t)sizeof bytes ? (size_t)(end - pos) : sizeof bytes;
+        ssize_t count = pread(fd, bytes, want, pos);
         if (count <= 0) lose("Could not read iOS image companion");
         CC_SHA256_Update(&digest, bytes, (CC_LONG)count);
         pos += count;
