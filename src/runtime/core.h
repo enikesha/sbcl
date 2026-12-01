@@ -56,6 +56,11 @@ extern struct initfunctions load_core_file(char *file, os_vm_offset_t file_offse
                                            int merge_core_pages);
 extern os_vm_offset_t search_for_embedded_core(char *filename,
                                                struct memsize_options *memsize_options);
+extern os_vm_offset_t search_core_file_for_embedded_core(char *core);
+/* The descriptor given with --core-fd, or -1. While it is set, the core
+ * named by --core is read from duplicates of it and its path is not opened.
+ * It is valid only until the core is loaded; the host may then close it. */
+extern int core_fd;
 
 /* arbitrary string identifying this build, embedded in .core files to
  * prevent people mismatching a runtime built e.g. with :SB-SHOW

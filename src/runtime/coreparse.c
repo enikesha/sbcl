@@ -92,6 +92,24 @@ open_binary(char *filename, int mode)
     return open(filename, mode);
 }
 
+int core_fd = -1;
+
+/* Open the core file named by --core. With --core-fd, return a duplicate of
+ * that descriptor, positioned at the start, and never open the path. Callers
+ * close the result as usual and the host keeps ownership of core_fd. */
+static int
+open_core_file(char *filename)
+{
+    if (core_fd < 0)
+        return open_binary(filename, O_RDONLY);
+    int fd = dup(core_fd);
+    if (fd >= 0 && lseek(fd, 0, SEEK_SET) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 #if defined LISP_FEATURE_LINUX && \
  (defined LISP_FEATURE_X86_64 || defined LISP_FEATURE_ARM64 \
  || (defined LISP_FEATURE_PPC64 && defined LISP_FEATURE_LITTLE_ENDIAN))
@@ -119,15 +137,14 @@ lispobj* get_alien_linkage_table_initializer() { return &alien_linkage_values; }
  *
  * If an embedded core is present, this returns the offset into the
  * file to load the core from, or -1 if no core is present. */
-os_vm_offset_t
-search_for_embedded_core(char *filename, struct memsize_options *memsize_options)
+static os_vm_offset_t
+search_fd_for_embedded_core(int fd, struct memsize_options *memsize_options)
 {
     extern os_vm_offset_t search_for_elf_core(int);
     lispobj header = 0;
     os_vm_offset_t lispobj_size = sizeof(lispobj);
-    int fd;
 
-    if ((fd = open_binary(filename, O_RDONLY)) < 0)
+    if (fd < 0)
         return -1;
 
     if (read(fd, &header, lispobj_size) == lispobj_size && header == CORE_MAGIC) {
@@ -180,6 +197,21 @@ search_for_embedded_core(char *filename, struct memsize_options *memsize_options
 lose:
     close(fd);
     return core_start;
+}
+
+os_vm_offset_t
+search_for_embedded_core(char *filename, struct memsize_options *memsize_options)
+{
+    return search_fd_for_embedded_core(open_binary(filename, O_RDONLY),
+                                       memsize_options);
+}
+
+/* Like search_for_embedded_core on the file that load_core_file will read,
+ * which is the --core-fd descriptor when one was given. */
+os_vm_offset_t
+search_core_file_for_embedded_core(char *core)
+{
+    return search_fd_for_embedded_core(open_core_file(core), 0);
 }
 
 #ifndef LISP_FEATURE_SB_CORE_COMPRESSION
@@ -1451,7 +1483,7 @@ load_core_file(char *file, os_vm_offset_t file_offset, int merge_core_pages)
     void *header;
     core_entry_elt_t val, *ptr;
     os_vm_size_t len, remaining_len, stringlen;
-    int fd = open_binary(file, O_RDONLY);
+    int fd = open_core_file(file);
     ssize_t count;
     struct initfunctions initfun = {0,0,0,0};
     struct heap_adjust adj;

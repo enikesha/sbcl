@@ -134,6 +134,7 @@ Common runtime options:\n\
   --help                     Print this message and exit.\n\
   --version                  Print version information and exit.\n\
   --core <filename>          Use the specified core file instead of the default.\n\
+  --core-fd <fd>             Read the --core file from this open descriptor.\n\
   --dynamic-space-size <MiB> Size of reserved dynamic space in megabytes.\n\
   --control-stack-size <MiB> Size of reserved control stack in megabytes.\n\
   --tls-limit                Maximum number of thread-local symbols.\n\
@@ -324,6 +325,30 @@ parse_size_arg(char *arg, char *arg_name)
   return res;
 }
 
+static int
+parse_core_fd_arg(char *arg)
+{
+    char *tail;
+    long res;
+
+    errno = 0;
+    res = strtol(arg, &tail, 10);
+    if (arg == tail || tail[0] || errno == ERANGE || res > INT_MAX)
+        lose("--core-fd argument is not a descriptor number: %s", arg);
+    if (res < 0)
+        lose("--core-fd argument is negative: %s", arg);
+    return (int)res;
+}
+
+/* --core supplies the name that Lisp reports for a core read through
+ * --core-fd, so the descriptor alone is not enough. */
+static void
+check_core_fd_has_core(bool core_option_seen)
+{
+    if (core_fd >= 0 && !core_option_seen)
+        lose("--core-fd requires --core");
+}
+
 #ifdef LISP_FEATURE_WIN32
     wchar_t
 #else
@@ -497,6 +522,7 @@ parse_argv(struct memsize_options memsize_options,
         }
     } else {
         bool end_runtime_options = 0;
+        bool core_option_seen = 0;
         /* Parse our any of the command-line options that we handle from C,
          * stopping at the first one that we don't, and leave the rest */
         while (argi < argc) {
@@ -523,16 +549,27 @@ parse_argv(struct memsize_options memsize_options,
                         lose("missing filename for --core argument");
                     }
                     core = copied_string(argv[argi]);
+                    core_option_seen = 1;
                     ++argi;
                 }
+            } else if (0 == strcmp(arg, "--core-fd")) {
+                if (core_fd >= 0)
+                    lose("more than one --core-fd specified");
+                ++argi;
+                if (argi >= argc)
+                    lose("missing descriptor for --core-fd argument");
+                core_fd = parse_core_fd_arg(argv[argi]);
+                ++argi;
             } else if (0 == strcmp(arg, "--help")) {
                 /* I think this is the (or a) usual convention: upon
                  * seeing "--help" we immediately print our help
                  * string and exit, ignoring everything else. */
+                check_core_fd_has_core(core_option_seen);
                 print_help();
                 exit(0);
             } else if (0 == strcmp(arg, "--version")) {
                 /* As in "--help" case, I think this is expected. */
+                check_core_fd_has_core(core_option_seen);
                 print_version();
                 exit(0);
             } else if ((n_consumed = is_memsize_arg(argv, argi, argc, &merge_core_pages))) {
@@ -558,6 +595,7 @@ parse_argv(struct memsize_options memsize_options,
                 break;
             }
         }
+        check_core_fd_has_core(core_option_seen);
         /* This is where we strip out those options that we handle. We
          * also take this opportunity to make sure that we don't find
          * an out-of-place "--end-runtime-options" option. */
@@ -757,7 +795,7 @@ initialize_lisp_runtime(int argc, char *argv[], char *envp[],
          * before we reach this block, so that there is no observable
          * difference between "embedded" and "bare" images given to
          * --core. */
-        os_vm_offset_t offset = search_for_embedded_core(core, 0);
+        os_vm_offset_t offset = search_core_file_for_embedded_core(core);
         if (offset != -1)
             embedded_core_offset = offset;
     }
@@ -771,6 +809,7 @@ initialize_lisp_runtime(int argc, char *argv[], char *envp[],
     struct initfunctions initfun
         = load_core_file(core, embedded_core_offset, options.merge_core_pages);
     if (!initfun.lispfun) lose("couldn't find initial function");
+    core_fd = -1; // loading is done, and the host may close it once we return
 
 #if defined(SVR4) || defined(__linux__) || defined(__NetBSD__) || defined(__HAIKU__)
     tzset();
