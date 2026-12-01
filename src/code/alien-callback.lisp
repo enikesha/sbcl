@@ -166,11 +166,12 @@ Bind around a synchronous call to observe failures; the ABI returns zero words."
          (argument-specs (mapcar #'second typed-lambda-list)))
     #+(and arm64 darwin)
     (when (eq (alien-fun-type-convention fun-type) :swift)
-      ;; Only the native Swift proof's validated three-word signature is
-      ;; supported here. Capture the owner and contain errors (including
-      ;; result type errors) before writing any ABI result components.
-      (unless (= (length arguments) 1)
-        (error "Native Swift callbacks require exactly one UInt64 argument."))
+      ;; Only the native Swift proof's validated signatures are supported
+      ;; here: PARSE-ALIEN-FUN-TYPE has checked for one or two UInt64
+      ;; arguments and three UInt64 result components. Each argument
+      ;; occupies one word of the argument area. Capture the owner and
+      ;; contain errors (including result type errors) before writing any
+      ;; ABI result components.
       (return-from alien-lambda2
         `(let ((owner sb-thread:*current-thread*))
            (lambda (args-pointer result-pointer)
@@ -181,7 +182,9 @@ Bind around a synchronous call to observe failures; the ABI returns zero words."
                        (progn
                          (unless (eq owner sb-thread:*current-thread*)
                            (error "Native Swift callback requires its owning Lisp thread."))
-                         (let ((,(first arguments) (sap-ref-64 args-sap 0)))
+                         (let ,(loop for argument in arguments
+                                     for offset from 0 by 8
+                                     collect `(,argument (sap-ref-64 args-sap ,offset)))
                            (multiple-value-bind (a b c) (locally ,@body)
                              (check-type a (unsigned-byte 64))
                              (check-type b (unsigned-byte 64))
