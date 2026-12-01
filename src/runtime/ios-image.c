@@ -12,13 +12,16 @@
 #include "genesis/symbol.h"
 #include "genesis/vector.h"
 #include <CommonCrypto/CommonDigest.h>
+#include <TargetConditionals.h>
 #include <mach/mach.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #define IMAGE_VERSION 1
-#ifdef LISP_FEATURE_IOS_SIMULATOR
+/* One core serves both SDKs, so the platform comes from the target compiler,
+ * as the image assembly's platform word does. */
+#if TARGET_OS_SIMULATOR
 #define IMAGE_PLATFORM 2
 #else
 #define IMAGE_PLATFORM 1

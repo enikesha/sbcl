@@ -29,13 +29,43 @@ sh make-config.sh "$@" --check-host-lisp || exit $?
 . output/prefix.def
 . output/build-config
 
-if [ -f output/ios-config ]; then
+if [ "$ios" = yes ]; then
+    # One Lisp build serves iphoneos and iphonesimulator. Each SDK gets its
+    # own runtime tree, and the SDKs must agree on every groveled constant
+    # before the Lisp build reads them.
+    ios_sdks="iphoneos iphonesimulator"
+    groveled=output/stuff-groveled-from-headers.lisp
+    rm -rf output/ios-runtime
+    rm -f output/ios-sdk-agreement $groveled
     sh make-host-1.sh
-    "$GNUMAKE" $SBCL_MAKE_JOBS -C src/runtime libsbcl.a
+    for sdk in $ios_sdks; do
+        sh tools-for-build/ios-runtime-tree.sh output/ios-runtime/$sdk
+        "$GNUMAKE" -C output/ios-runtime/$sdk/src/runtime \
+            "IOS_CONFIG=$PWD/output/ios-config-$sdk" \
+            "TOOLS_FOR_BUILD=$PWD/tools-for-build" ios-core-abi
+    done
+    sh tools-for-build/compare-ios-abi.sh \
+        output/ios-runtime/iphoneos/$groveled output/ios-runtime/iphonesimulator/$groveled
+    cp output/ios-runtime/iphoneos/$groveled $groveled
+    {
+        echo "# Target-dependent inputs compared before the shared iOS Lisp build."
+        for sdk in $ios_sdks; do
+            echo "sdk $sdk $(xcrun --sdk $sdk --show-sdk-version)"
+        done
+        echo "shared $(shasum -a 256 local-target-features.lisp-expr | cut -d' ' -f1) local-target-features.lisp-expr"
+        for sdk in $ios_sdks; do
+            echo "compared $sdk $(shasum -a 256 output/ios-runtime/$sdk/$groveled | cut -d' ' -f1) output/ios-runtime/$sdk/$groveled"
+        done
+        echo "result identical"
+    } > output/ios-sdk-agreement.tmp
+    mv output/ios-sdk-agreement.tmp output/ios-sdk-agreement
     if [ "$ios_image" = yes ]; then
-        "$GNUMAKE" -C src/runtime ios-core-abi
         sh make-host-2.sh
     fi
+    for sdk in $ios_sdks; do
+        "$GNUMAKE" $SBCL_MAKE_JOBS -C output/ios-runtime/$sdk/src/runtime \
+            "IOS_CONFIG=$PWD/output/ios-config-$sdk" libsbcl.a
+    done
     exit 0
 fi
 

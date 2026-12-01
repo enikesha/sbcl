@@ -49,7 +49,7 @@ perform_host_lisp_check=no
 fancy=false
 some_options=false
 android=false
-ios_sdk=""
+ios=no
 ios_image=no
 if [ -z "$ANDROID_API" ]; then
     ANDROID_API=21
@@ -84,9 +84,8 @@ do
       --arch=)
         $optarg_ok && SBCL_ARCH=$optarg
         ;;
-      --ios-sdk=)
-        $optarg_ok || bad_option "--ios-sdk requires iphoneos or iphonesimulator"
-        ios_sdk=$optarg
+      --ios)
+        ios=yes
         ;;
       --ios-image)
         ios_image=yes
@@ -228,13 +227,15 @@ Options:
 
       Mainly for doing x86 builds on x86-64.
 
-  --ios-sdk=<name>    Configure an ARM64 iOS runtime archive (iOS 17.0).
+  --ios               Configure ARM64 iOS runtime archives (iOS 17.0) for
+                      both iphoneos and iphonesimulator.
 
-      Use iphoneos or iphonesimulator. make.sh stops after building
-      src/runtime/libsbcl.a unless --ios-image is also given.
+      One Lisp configuration serves both SDKs. make.sh fails if the SDKs
+      disagree on the constants groveled from their headers, and otherwise
+      builds output/ios-runtime/<sdk>/src/runtime/libsbcl.a for each SDK.
 
-  --ios-image         Also build output/cold-sbcl.core using the selected
-                      iOS SDK. Requires --ios-sdk and Python 3.
+  --ios-image         Also build output/cold-sbcl.core, shared by both
+                      iOS SDKs. Requires --ios and Python 3.
 
   --xc-host=<string>   Specify the Common Lisp compilation host.
 
@@ -281,8 +282,8 @@ EOF
   exit 1
 fi
 
-if [ "$ios_image" = yes ] && [ -z "$ios_sdk" ]; then
-    bad_option "--ios-image requires --ios-sdk"
+if [ "$ios_image" = yes ] && [ "$ios" != yes ]; then
+    bad_option "--ios-image requires --ios"
 fi
 
 mkdir -p output
@@ -510,37 +511,41 @@ if [ "$sbcl_arch" = "" ] ; then
     exit 1
 fi
 
-if [ -n "$ios_sdk" ]; then
-    case $ios_sdk in
-        iphoneos)        ios_suffix=;          ios_simulator=0 ;;
-        iphonesimulator) ios_suffix=-simulator; ios_simulator=1 ;;
-        *) bad_option "Unsupported iOS SDK: $ios_sdk" ;;
-    esac
+if [ "$ios" = yes ]; then
     if [ "$sbcl_os:$uname_arch:$sbcl_arch:$android" != darwin:arm64:arm64:false ]; then
-        bad_option "The iOS runtime archive requires an ARM64 macOS host and ARM64 target"
+        bad_option "The iOS runtime archives require an ARM64 macOS host and ARM64 target"
     fi
-    ios_target=arm64-apple-ios17.0$ios_suffix
-    ios_sysroot=$(xcrun --sdk "$ios_sdk" --show-sdk-path)
-    # The configuration below assumes the ARM64 iOS ABI. Check it using the
-    # target SDK without running any target code on the macOS host.
-    xcrun --sdk "$ios_sdk" clang -target "$ios_target" -isysroot "$ios_sysroot" \
-          -x c -fsyntax-only -DEXPECT_SIMULATOR=$ios_simulator - <<'EOF'
+    # One Lisp configuration serves both SDKs, so the features below must not
+    # depend on the SDK. Each SDK's compiler settings go in its own file.
+    for ios_sdk in iphoneos iphonesimulator; do
+        case $ios_sdk in
+            iphoneos)        ios_suffix=;          ios_simulator=0 ;;
+            iphonesimulator) ios_suffix=-simulator; ios_simulator=1 ;;
+        esac
+        ios_target=arm64-apple-ios17.0$ios_suffix
+        ios_sysroot=$(xcrun --sdk "$ios_sdk" --show-sdk-path)
+        # The configuration below assumes the ARM64 iOS ABI. Check it using
+        # the target SDK without running any target code on the macOS host.
+        xcrun --sdk "$ios_sdk" clang -target "$ios_target" -isysroot "$ios_sysroot" \
+              -x c -fsyntax-only -DEXPECT_SIMULATOR=$ios_simulator - <<'EOF'
 #include <TargetConditionals.h>
 #if !TARGET_OS_IOS || TARGET_OS_SIMULATOR != EXPECT_SIMULATOR || \
     !TARGET_CPU_ARM64 || !TARGET_RT_LITTLE_ENDIAN
 #error Unexpected iOS target ABI
 #endif
 EOF
-    cat > output/ios-config <<EOF
+        cat > output/ios-config-$ios_sdk <<EOF
 IOS_SDK = $ios_sdk
 IOS_TARGET = $ios_target
 IOS_SYSROOT = $ios_sysroot
 EOF
+    done
     WITH_FEATURES="$WITH_FEATURES :sb-linkable-runtime"
     WITHOUT_FEATURES="$WITHOUT_FEATURES :darwin-jit"
     if [ "$ios_image" = yes ]; then
         WITH_FEATURES="$WITH_FEATURES :ios-image"
     fi
+    echo "ios=yes" >> output/build-config
     echo "ios_image=$ios_image" >> output/build-config
 fi
 
@@ -732,11 +737,8 @@ case "$sbcl_os" in
         printf ' :unix :bsd :darwin :mach-o' >> $ltf
         link_or_copy $sbcl_arch-darwin-os.h target-arch-os.h
         link_or_copy bsd-os.h target-os.h
-        if [ -n "$ios_sdk" ]; then
+        if [ "$ios" = yes ]; then
             printf ' :ios :gcc-tls :os-provides-clock-gettime :os-provides-pthread-setname-np' >> $ltf
-            if [ "$ios_simulator" = 1 ]; then
-                printf ' :ios-simulator' >> $ltf
-            fi
             link_or_copy Config.arm64-ios Config
         else
             darwin_version=`uname -r`
@@ -930,7 +932,7 @@ else
   build_id=$(hostname)-$(id -un)-$(date +%Y-%m-%d-%H-%M-%S)
 fi
 if [ "$ios_image" = yes ]; then
-  build_id=$build_id-$ios_sdk
+  build_id=$build_id-ios
 fi
 printf '"%s"\n' "$build_id" > output/build-id.inc
 

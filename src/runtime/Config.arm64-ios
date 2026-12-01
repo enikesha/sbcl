@@ -9,7 +9,13 @@ ifeq ($(SBCL_IOS_STAGING),yes)
 CC = xcrun --sdk macosx clang -target arm64-apple-macos14.0
 CPPFLAGS += -DLISP_FEATURE_DARWIN_JIT
 else
-include ../../output/ios-config
+# make.sh builds one runtime tree per SDK from one Lisp build, and selects
+# the SDK with IOS_CONFIG=<path>/output/ios-config-<sdk>.
+ifndef IOS_CONFIG
+$(error Set IOS_CONFIG to an output/ios-config-<sdk> file written by make-config.sh --ios)
+endif
+include $(IOS_CONFIG)
+TOOLS_FOR_BUILD ?= ../../tools-for-build
 
 # Set the compiler driver here so the target and SDK apply to C, assembly,
 # dependency generation, and objects outside src/runtime (including TLSF).
@@ -22,8 +28,8 @@ endif
 .PHONY: ios-core-abi
 ios-core-abi:
 	$(CC) $(CPPFLAGS) -O2 -S -DSBCL_CROSS_GROVEL \
-	  ../../tools-for-build/grovel-headers.c -o ../../output/grovel-headers.s
-	python3 ../../tools-for-build/grovel-headers-from-asm.py \
+	  $(TOOLS_FOR_BUILD)/grovel-headers.c -o ../../output/grovel-headers.s
+	python3 $(TOOLS_FOR_BUILD)/grovel-headers-from-asm.py \
 	  ../../output/grovel-headers.s > ../../output/stuff-groveled-from-headers.lisp.tmp
 	mv ../../output/stuff-groveled-from-headers.lisp.tmp ../../output/stuff-groveled-from-headers.lisp
 endif

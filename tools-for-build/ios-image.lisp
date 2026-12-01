@@ -313,11 +313,19 @@
     (loop for i from 0 below 64 by 2 collect (parse-integer digest :start i :end (+ i 2)
                                                             :radix 16))))
 
-(defun ios-emit-image (output image core-path initfun entry simulator)
+(defun ios-emit-image (output image core-path initfun entry)
   (let ((code (ios-image-code image))
         (slots (ios-image-slots image))
         (digest (ios-core-sha256 core-path)))
-    (format output " .section __TEXT,__sbcl_image,regular,pure_instructions~%
+    ;; The same file is assembled for each iOS SDK, and the target compiler
+    ;; selects the platform word, as it does for the runtime's check.
+    (format output "#include <TargetConditionals.h>
+#if TARGET_OS_SIMULATOR
+#define SBCL_IMAGE_PLATFORM 2
+#else
+#define SBCL_IMAGE_PLATFORM 1
+#endif~%
+ .section __TEXT,__sbcl_image,regular,pure_instructions~%
  .globl _sbcl_image_text_start, _sbcl_image_text_end~%
  .p2align 4~%_sbcl_image_text_start:~%")
     (loop for object across code do (ios-emit-code output object core-path))
@@ -345,8 +353,8 @@
     (format output "_sbcl_image_slots_end:~%
  .section __TEXT,__sbcl_map,regular~% .p2align 3~%
  .globl _sbcl_image_map_start, _sbcl_image_map_end~%_sbcl_image_map_start:~%
- .quad 1, ~D, ~D, ~D, 0x~X, Lpc~X - _sbcl_image_text_start~%
- .byte ~{~D~^, ~}~%" (if simulator 2 1) (length code) (length slots) initfun entry digest)
+ .quad 1, SBCL_IMAGE_PLATFORM, ~D, ~D, 0x~X, Lpc~X - _sbcl_image_text_start~%
+ .byte ~{~D~^, ~}~%" (length code) (length slots) initfun entry digest)
     (loop for object across code do
       (format output " .quad 0x~X, 0x~X, Lcode~X - _sbcl_image_text_start, ~D~%"
               (ios-code-address object) (ios-text-start object) (ios-code-address object)
@@ -392,10 +400,10 @@
             (copy-bytes input data (file-length input)))
           (with-open-file (output assembly-path :direction :output :if-exists :error)
             (ios-emit-image output image (native-namestring (truename data-path))
-                            initfun entry (member :ios-simulator features))))))))
+                            initfun entry)))))))
 
 (destructuring-bind (program &optional input data assembly) *posix-argv*
   (declare (ignore program))
   (unless (and input data assembly)
-    (error "Usage: ios-image.lisp STAGED.core IMAGE.core IMAGE.s"))
+    (error "Usage: ios-image.lisp STAGED.core IMAGE.core IMAGE.S"))
   (export-ios-image input data assembly))
