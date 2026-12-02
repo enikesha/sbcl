@@ -29,8 +29,8 @@ endif
 ios-core-abi:
 	$(CC) $(CPPFLAGS) -O2 -S -DSBCL_CROSS_GROVEL \
 	  $(TOOLS_FOR_BUILD)/grovel-headers.c -o ../../output/grovel-headers.s
-	python3 $(TOOLS_FOR_BUILD)/grovel-headers-from-asm.py \
-	  ../../output/grovel-headers.s > ../../output/stuff-groveled-from-headers.lisp.tmp
+	$(SBCL_XC_HOST) --script $(TOOLS_FOR_BUILD)/grovel-headers-from-asm.lisp \
+	  ../../output/grovel-headers.s ../../output/stuff-groveled-from-headers.lisp.tmp
 	mv ../../output/stuff-groveled-from-headers.lisp.tmp ../../output/stuff-groveled-from-headers.lisp
 endif
 endif

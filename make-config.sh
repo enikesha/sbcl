@@ -233,9 +233,11 @@ Options:
       One Lisp configuration serves both SDKs. make.sh fails if the SDKs
       disagree on the constants groveled from their headers, and otherwise
       builds output/ios-runtime/<sdk>/src/runtime/libsbcl.a for each SDK.
+      The cross-compilation host must be SBCL: it renders the constants
+      that the target compiler groveled.
 
   --ios-image         Also build output/cold-sbcl.core, shared by both
-                      iOS SDKs. Requires --ios and Python 3.
+                      iOS SDKs. Requires --ios.
 
   --xc-host=<string>   Specify the Common Lisp compilation host.
 
