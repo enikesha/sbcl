@@ -383,11 +383,15 @@
            (arg-info (cons nreq applyp))
            (effective-method-lambda (expand-effective-method-function
                                      generic-function effective-method)))
+      (flet ((test-converter (form)
+               (memf-test-converter form generic-function
+                                    method-alist-p wrappers-p)))
+        (unless (fun-generator-available-p effective-method-lambda #'test-converter)
+          (return-from make-effective-method-function-internal
+            (fallback-effective-method-function generic-function effective-method)))
       (multiple-value-bind (cfunction constants)
           (get-fun effective-method-lambda
-                   (lambda (form)
-                     (memf-test-converter form generic-function
-                                          method-alist-p wrappers-p))
+                   #'test-converter
                    (lambda (form)
                      (memf-code-converter form generic-function
                                           metatypes applyp
@@ -411,7 +415,110 @@
                               (mapcar #'compute-constant constants))))
               (set-fun-name fun `(combined-method ,name))
               (make-fast-method-call :function (maybe-trace-method generic-function nil fun t)
-                                     :arg-info arg-info))))))))
+                                     :arg-info arg-info)))))))))
+
+;;; Without code generation, an effective method runs its form through
+;;; closures: each CALL-METHOD invokes its method's EMF, and the forms
+;;; that the standard and short-form method combinations put around
+;;; those calls run directly. Each distinct effective method of a
+;;; generic function is built and counted once.
+(define-load-time-global *closure-effective-methods* (make-hash-table :test 'equal))
+
+(defun fallback-effective-method-function (generic-function effective-method)
+  (let ((table *closure-effective-methods*)
+        (key (cons generic-function effective-method)))
+    (with-system-mutex ((hash-table-lock table))
+      (or (gethash key table)
+          (let ((function (closure-effective-method-function generic-function
+                                                             effective-method)))
+            (note-clos-fallback)
+            (setf (gethash key table) function))))))
+
+(defun closure-effective-method-function (generic-function effective-method)
+  "Return a function of METHOD-ALIST and WRAPPERS, as
+MAKE-EFFECTIVE-METHOD-FUNCTION-INTERNAL does, whose effective method
+runs EFFECTIVE-METHOD without compiled code."
+  (when (eq **boot-state** 'complete)
+    (let ((combin (generic-function-method-combination generic-function)))
+      (when (long-method-combination-p combin)
+        (error "~@<~S uses the long-form method combination ~S, which can't ~
+                run without code generation.~:@>"
+               generic-function (method-combination-type-name combin)))))
+  (multiple-value-bind (nreq applyp) (get-generic-fun-info generic-function)
+    (let ((arg-info (cons nreq applyp)))
+      (lambda (method-alist wrappers)
+        (let ((run (effective-method-runner generic-function effective-method nreq
+                                            method-alist wrappers)))
+          (make-fast-method-call
+           :function (lambda (pv next-method-call &rest args)
+                       (declare (ignore pv next-method-call))
+                       (funcall (truly-the function run) args))
+           :arg-info arg-info))))))
+
+(defun effective-method-runner (generic-function form nreq method-alist wrappers)
+  "Return a function of the argument list that runs the effective method
+FORM of GENERIC-FUNCTION, which takes NREQ required arguments."
+  (labels ((unsupported (form)
+             (error "~@<The effective method form ~S of ~S can't run without ~
+                     code generation.~:@>"
+                    form generic-function))
+           (run (form)
+             (cond
+               ((constantp form)
+                (let ((value (constant-form-value form)))
+                  (lambda (args) (declare (ignore args)) value)))
+               ((atom form) (unsupported form))
+               ((eq (car form) 'call-method)
+                (let ((emf (funcall (make-effective-method-function-simple
+                                     generic-function form)
+                                    method-alist wrappers)))
+                  (lambda (args) (invoke-emf emf args))))
+               ((eq (car form) 'check-applicable-keywords)
+                (destructuring-bind (valid-keys keyargs-start) (cdr form)
+                  (lambda (args)
+                    (check-applicable-keyword-args (nthcdr nreq args)
+                                                   valid-keys keyargs-start))))
+               (t
+                (let ((operator (car form))
+                      (runs (mapcar #'run (cdr form))))
+                  (case operator
+                    ((progn call-method-list)
+                     (let ((result (if (eq operator 'progn) (car (last runs)) nil))
+                           (effects (if (eq operator 'progn) (butlast runs) runs)))
+                       (lambda (args)
+                         (dolist (run effects) (funcall (truly-the function run) args))
+                         (when result (funcall (truly-the function result) args)))))
+                    (multiple-value-prog1
+                     (lambda (args)
+                       (multiple-value-prog1 (funcall (truly-the function (first runs)) args)
+                         (dolist (run (rest runs)) (funcall (truly-the function run) args)))))
+                    (and
+                     (lambda (args)
+                       (if (null runs)
+                           t
+                           (loop for (run . more) on runs
+                                 do (if more
+                                        (unless (funcall (truly-the function run) args)
+                                          (return nil))
+                                        (return (funcall (truly-the function run) args)))))))
+                    (or
+                     (lambda (args)
+                       (loop for (run . more) on runs
+                             do (if more
+                                    (let ((value (funcall (truly-the function run) args)))
+                                      (when value (return value)))
+                                    (return (funcall (truly-the function run) args))))))
+                    (t
+                     (unless (and (symbolp operator) (fboundp operator)
+                                  (not (macro-function operator))
+                                  (not (special-operator-p operator)))
+                       (unsupported form))
+                     (let ((function (fdefinition operator)))
+                       (lambda (args)
+                         (apply function
+                                (mapcar (lambda (run) (funcall (truly-the function run) args))
+                                        runs)))))))))))
+    (run form)))
 
 (defmacro call-method-list (&rest calls)
   `(progn ,@calls))
@@ -577,6 +684,14 @@
         (values (if allowp t keys) nopt)))))
 
 (defun wrap-with-applicable-keyword-check (effective valid-keys keyargs-start)
+  `(progn (check-applicable-keywords ,valid-keys ,keyargs-start)
+          ,effective))
+
+;;; Check the keyword arguments in .REST. after the first KEYARGS-START
+;;; of them against VALID-KEYS, or only their count if VALID-KEYS is T.
+;;; EFFECTIVE-METHOD-RUNNER runs the same check as
+;;; CHECK-APPLICABLE-KEYWORD-ARGS.
+(defmacro check-applicable-keywords (valid-keys keyargs-start)
   `(progn
      (multiple-value-bind (more-context more-count) (sb-c::%rest-context .rest.)
        (declare (ignorable more-context))
@@ -605,8 +720,32 @@
                  (if (or (unbound-marker-p lose)
                          allowp)
                      (sb-c::restart-point ,restart)
-                     (sb-c::%unknown-key-arg-error lose ,restart)))))))
-     ,effective))
+                     (sb-c::%unknown-key-arg-error lose ,restart)))))))))
+
+(defun check-applicable-keyword-args (more valid-keys keyargs-start)
+  "Check the arguments MORE that follow the required ones as
+CHECK-APPLICABLE-KEYWORDS does, signalling the same errors."
+  (let* ((more-count (length more))
+         (count (- more-count keyargs-start)))
+    (when (if (zerop keyargs-start)
+              (oddp count)
+              (and (plusp count) (oddp count)))
+      (%program-error "odd number of &KEY arguments"))
+    (unless (eq valid-keys t)
+      ;; From the last pair to the first, as the compiled check, so the
+      ;; first :ALLOW-OTHER-KEYS and the first unknown key win.
+      (let ((allowp nil) (losep nil) (lose nil))
+        (loop for index from (- more-count 2) downto keyargs-start by 2
+              do (let ((key (nth index more)))
+                   (cond ((eq key :allow-other-keys)
+                          (setf allowp (nth (1+ index) more)))
+                         ((member key valid-keys))
+                         (t (setf losep t lose key)))))
+        (when (and losep (not allowp))
+          (restart-case (error 'unknown-keyword-argument :name lose)
+            (continue ()
+              :report (lambda (stream)
+                        (format stream "Ignore all unknown keywords")))))))))
 
 ;;;; the STANDARD method combination type. This is coded by hand
 ;;;; (rather than with DEFINE-METHOD-COMBINATION) for bootstrapping

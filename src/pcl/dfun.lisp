@@ -109,6 +109,12 @@ Except see also BREAK-VICIOUS-METACIRCLE.  -- CSR, 2003-05-28
     (if (not (enable-dfun-constructor-caching *codegen-parms*))
         (apply (fdefinition generator) args)
         (or (cadr args-entry)
+            ;; Without code generation, a new shape gets the closure
+            ;; version, kept apart so that an image that allows code
+            ;; generation again compiles the constructor.
+            (unless *allow-code-generation*
+              (return-from get-dfun-constructor
+                (values (ensure-closure-dfun-constructor generator args) t)))
             (multiple-value-bind (new not-best-p)
                 (apply (symbol-function generator) args)
               (let ((entry (list (copy-list args) new (unless not-best-p 'pcl)
@@ -118,6 +124,20 @@ Except see also BREAK-VICIOUS-METACIRCLE.  -- CSR, 2003-05-28
                     (push (list generator entry)
                           *dfun-constructors*)))
               (values new not-best-p))))))
+
+;;; The closure constructors that GET-DFUN-CONSTRUCTOR used without code
+;;; generation, by generator and arguments. Each is built and counted once.
+(define-load-time-global *closure-dfun-constructors* (make-hash-table :test 'equal))
+
+(defun ensure-closure-dfun-constructor (generator args)
+  (let ((table *closure-dfun-constructors*)
+        (key (cons generator args)))
+    (with-system-mutex ((hash-table-lock table))
+      (or (gethash key table)
+          (progn
+            (note-clos-fallback)
+            (setf (gethash (copy-tree key) table)
+                  (apply #'closure-dfun-constructor generator args)))))))
 
 (defun load-precompiled-dfun-constructor (generator args system constructor)
   (let* ((generator-entry (assq generator *dfun-constructors*))
@@ -598,8 +618,11 @@ Except see also BREAK-VICIOUS-METACIRCLE.  -- CSR, 2003-05-28
                      (method-specializers method))
         (return t)))))
 
+;;; Without code generation, dispatch stays on the caching dfun, whose
+;;; constructors GET-DFUN-CONSTRUCTOR provides without compiling. That is
+;;; PCL's own strategy rather than a fallback, so it isn't counted.
 (defun use-dispatch-dfun-p (gf &optional (caching-p (use-caching-dfun-p gf)))
-  (when (eq **boot-state** 'complete)
+  (when (and (eq **boot-state** 'complete) *allow-code-generation*)
     (unless (or caching-p
                 (gf-requires-emf-keyword-checks gf)
                 ;; DISPATCH-DFUN-COST will error if it encounters a

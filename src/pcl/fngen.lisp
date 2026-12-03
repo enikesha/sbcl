@@ -70,6 +70,38 @@
               '((:declare sb-c::tlab :system)))))
        (sb-c:compile-in-lexenv (maybe-copy-expr) lexenv nil nil nil nil nil)))))
 
+;;;; Serving PCL without generating code
+;;;
+;;; When SB-EXT:*ALLOW-CODE-GENERATION* is false, every place that would
+;;; call PCL-COMPILE for something new installs a fallback built from
+;;; closures and existing code instead, and counts it once:
+;;;
+;;;   constructors        INSTALL-OPTIMIZED-CONSTRUCTOR and
+;;;                       INSTALL-OPTIMIZED-ALLOCATOR (ctor.lisp)
+;;;   effective methods   MAKE-EFFECTIVE-METHOD-FUNCTION-INTERNAL (combin.lisp)
+;;;   cache lookups       GET-DFUN-CONSTRUCTOR (dfun.lisp, dlisp2.lisp)
+;;;   secondary dispatch  COMPUTE-SECONDARY-DISPATCH-FUNCTION1 (methods.lisp)
+;;;   slot type checks    GENERATE-SLOTD-TYPECHECK (init.lisp)
+;;;   CALL-NEXT-METHOD    the CNM-ARGS-CHECKER methods (call-next-method.lisp)
+;;;
+;;; Code compiled earlier, such as a generator in *FGENS* or a dfun
+;;; constructor in *DFUN-CONSTRUCTORS*, is still used, and isn't counted.
+;;; Dispatch on built-in classes stays on the caching dfun (see
+;;; USE-DISPATCH-DFUN-P). A later call on the same path reuses the
+;;; installed fallback without counting it again.
+
+(define-load-time-global *clos-fallbacks* 0)
+(declaim (fixnum *clos-fallbacks*))
+
+(defun note-clos-fallback ()
+  (atomic-incf *clos-fallbacks*)
+  (values))
+
+(defun clos-fallback-count ()
+  "The number of fallbacks PCL has installed instead of generating code,
+because SB-EXT:*ALLOW-CODE-GENERATION* was false."
+  *clos-fallbacks*)
+
 ;;; GET-FUN is the main user interface to this code. It is like
 ;;; COMPILE, only more efficient. It achieves this efficiency by
 ;;; reducing the number of times that the compiler needs to be called.
@@ -160,6 +192,15 @@
     (if fgen
         (fgen-generator fgen)
         (get-new-fun-generator lambda test code-converter))))
+
+(defun fun-generator-available-p (lambda test-converter)
+  "True if GET-FUN can return a function for LAMBDA without compiling:
+code generation is allowed, or a generator for LAMBDA's shape exists."
+  (or *allow-code-generation*
+      (let ((test (compute-test lambda test-converter))
+            (table *fgens*))
+        (with-system-mutex ((hash-table-lock table))
+          (nth-value 1 (gethash test table))))))
 
 (defun get-new-fun-generator (lambda test code-converter)
   (multiple-value-bind (code gensyms) (compute-code lambda code-converter)

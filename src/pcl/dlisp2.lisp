@@ -23,8 +23,10 @@
 
 (in-package "SB-PCL")
 
-;;;; The whole of this file is dead code as long as *optimize-cache-functions-p*
-;;;; is true, which it currently _always_ is.
+;;;; The closures here build dfuns without compiling. PCL uses them when
+;;;; *OPTIMIZE-CACHE-FUNCTIONS-P* is false, which it currently never is, and
+;;;; when SB-EXT:*ALLOW-CODE-GENERATION* is false and GET-DFUN-CONSTRUCTOR
+;;;; has no compiled constructor for a shape (see CLOSURE-DFUN-CONSTRUCTOR).
 
 
 (defun emit-reader/writer-function (reader/writer 1-or-2-class class-slot-p)
@@ -130,10 +132,10 @@
                   (apply miss-fn args)
                   (let ((found-p (probe-cache cache dfun-wrappers)))
                     (if found-p
-                        (invoke-emf emf args)
                         (if return-value-p
                             t
-                            (apply miss-fn args))))))))))
+                            (invoke-emf emf args))
+                        (apply miss-fn args)))))))))
 
 (defun emit-default-only-function (metatypes applyp)
   (declare (ignore metatypes applyp))
@@ -141,3 +143,39 @@
             (lambda (&rest args)
               (invoke-emf emf args)))
           t))
+
+;;; The closure version of the constructor that GENERATOR, a dfun
+;;; constructor generator such as EMIT-CACHING, would compile for ARGS.
+;;; It takes the same closure variables and returns the same dfun.
+(defun closure-dfun-constructor (generator &rest args)
+  (flet ((accessor (reader/writer 1-or-2-class class-slot-p)
+           (emit-reader/writer-function reader/writer 1-or-2-class class-slot-p))
+         (index (reader/writer cached-index-p class-slot-p)
+           (emit-one-or-n-index-reader/writer-function
+            reader/writer cached-index-p class-slot-p))
+         (cache (cached-emf-p return-value-p metatypes applyp)
+           (emit-checking-or-caching-function
+            cached-emf-p return-value-p metatypes applyp)))
+    (values
+     (ecase generator
+       (emit-one-class-reader (accessor :reader 1 (first args)))
+       (emit-one-class-boundp (accessor :boundp 1 (first args)))
+       (emit-one-class-makunbound (accessor :makunbound 1 (first args)))
+       (emit-one-class-writer (accessor :writer 1 (first args)))
+       (emit-two-class-reader (accessor :reader 2 (first args)))
+       (emit-two-class-boundp (accessor :boundp 2 (first args)))
+       (emit-two-class-makunbound (accessor :makunbound 2 (first args)))
+       (emit-two-class-writer (accessor :writer 2 (first args)))
+       (emit-one-index-readers (index :reader nil (first args)))
+       (emit-one-index-boundps (index :boundp nil (first args)))
+       (emit-one-index-makunbounds (index :makunbound nil (first args)))
+       (emit-one-index-writers (index :writer nil (first args)))
+       (emit-n-n-readers (index :reader t nil))
+       (emit-n-n-boundps (index :boundp t nil))
+       (emit-n-n-makunbounds (index :makunbound t nil))
+       (emit-n-n-writers (index :writer t nil))
+       (emit-checking (cache nil nil (first args) (second args)))
+       (emit-caching (cache t nil (first args) (second args)))
+       (emit-in-checking-cache-p (cache nil t (first args) nil))
+       (emit-constant-value (cache t t (first args) nil))
+       (emit-default-only (emit-default-only-function (first args) (second args)))))))

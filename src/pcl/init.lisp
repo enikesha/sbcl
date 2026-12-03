@@ -79,14 +79,22 @@
        ;;
        ;; We use the slow function here, but the outer call will replace it
        ;; with the fast one.
-       (when (member cookie *typecheck-stack* :test #'equal)
-         (setf (slot-info-typecheck info)
-               (named-lambda slow-slot-typecheck (value)
-                       (if (typep value type)
-                           value
-                           (error 'type-error
-                                  :datum value
-                                  :expected-type type)))))
+       ;;
+       ;; Without code generation, the slow function is the fallback, and
+       ;; it isn't cached by type, so an image that allows code generation
+       ;; again compiles the fast one.
+       (when (or (member cookie *typecheck-stack* :test #'equal)
+                 (not *allow-code-generation*))
+         (unless *allow-code-generation*
+           (note-clos-fallback))
+         (return-from generate-slotd-typecheck
+           (setf (slot-info-typecheck info)
+                 (named-lambda slow-slot-typecheck (value)
+                   (if (typep value type)
+                       value
+                       (error 'type-error
+                              :datum value
+                              :expected-type type))))))
        ;; The normal, good case: compile an efficient typecheck function.
        (let ((*typecheck-stack* (cons cookie *typecheck-stack*)))
          (handler-bind (((or style-warning compiler-note) #'muffle-warning))

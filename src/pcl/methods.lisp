@@ -1428,17 +1428,22 @@
            (fmc-arg-info (cons nargs applyp))
            (arglist (if function-p
                         (make-dfun-lambda-list nargs applyp)
-                        (make-fast-method-call-lambda-list nargs applyp))))
-      (multiple-value-bind (cfunction constants)
-          ;; We don't want NAMED-LAMBDA for any expressions handed to FNGEN,
-          ;; because name mismatches will render the hashing ineffective.
-          (get-fun `(lambda ,arglist
+                        (make-fast-method-call-lambda-list nargs applyp)))
+           ;; We don't want NAMED-LAMBDA for any expressions handed to FNGEN,
+           ;; because name mismatches will render the hashing ineffective.
+           (lambda `(lambda ,arglist
                       (declare (optimize (sb-c::store-closure-debug-pointer 3)))
                       ,@(unless function-p
                           `((declare (ignore .pv. .next-method-call.))))
                       (locally (declare #.*optimize-speed*)
                         (let ((emf ,net))
-                          ,(make-emf-call nargs applyp 'emf))))
+                          ,(make-emf-call nargs applyp 'emf))))))
+      (unless (fun-generator-available-p lambda #'net-test-converter)
+        (return-from compute-secondary-dispatch-function1
+          (fallback-secondary-dispatch-function generic-function net fmc-arg-info
+                                                function-p)))
+      (multiple-value-bind (cfunction constants)
+          (get-fun lambda
                    #'net-test-converter
                    #'net-code-converter
                    (lambda (form)
@@ -1464,6 +1469,42 @@
                   (make-fast-method-call
                    :function (set-fun-name function `(sdfun-method ,name))
                    :arg-info fmc-arg-info))))))))))
+
+;;; Without code generation, the secondary dispatch function of NET
+;;; finds the applicable methods among those in NET's leaves for each
+;;; call, and invokes their effective method function, as the leaves do.
+;;; The caller caches the result, so it is built and counted once.
+(defun fallback-secondary-dispatch-function (generic-function net fmc-arg-info function-p)
+  (note-clos-fallback)
+  (let ((candidates '()))
+    (labels ((collect (form)
+               (when (consp form)
+                 (if (member (car form) '(methods unordered-methods))
+                     (dolist (method (cadr form))
+                       (pushnew method candidates))
+                     (progn (collect (car form)) (collect (cdr form)))))))
+      (collect net))
+    (lambda (method-alist wrappers)
+      (let ((emfs '()))
+        (flet ((dispatch (args)
+                 (let* ((methods (remove-if-not
+                                  (lambda (method) (memq method candidates))
+                                  (compute-applicable-methods-function
+                                   generic-function args)))
+                        (emf (or (cdr (assoc methods emfs :test #'equal))
+                                 (let ((emf (get-effective-method-function
+                                             generic-function methods
+                                             method-alist wrappers)))
+                                   (push (cons methods emf) emfs)
+                                   emf))))
+                   (invoke-emf emf args))))
+          (if function-p
+              (lambda (&rest args) (dispatch args))
+              (make-fast-method-call
+               :function (lambda (pv next-method-call &rest args)
+                           (declare (ignore pv next-method-call))
+                           (dispatch args))
+               :arg-info fmc-arg-info)))))))
 
 (define-load-time-global *show-make-unordered-methods-emf-calls* nil)
 

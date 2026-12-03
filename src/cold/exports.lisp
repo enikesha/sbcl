@@ -406,6 +406,12 @@
 
    "*EVALUATOR-MODE*"
 
+   ;; Refusing to create code at run time, and how CLOS serves its
+   ;; paths without it
+
+   "*ALLOW-CODE-GENERATION*" "CODE-GENERATION-FORBIDDEN"
+   "CLOS-FALLBACK-COUNT" "PRECOMPUTE-CLOS"
+
    ;; timer
 
    "TIMER" "MAKE-TIMER" "TIMER-NAME" "TIMER-SCHEDULED-P"

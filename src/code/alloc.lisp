@@ -179,6 +179,21 @@
 (define-load-time-global *code-alloc-count* 0) ; frlock: bump once on entry, again on exit
 (declaim (fixnum *code-alloc-count*))
 
+;;; Whether new code objects may be created. An image that can't run
+;;; code created after it was saved, such as an iOS image, sets this to
+;;; NIL. Then every request for a new code object, whether from COMPILE,
+;;; EVAL in :COMPILE mode, fasl LOAD or a callback wrapper, signals
+;;; CODE-GENERATION-FORBIDDEN before any code memory is allocated, and
+;;; PCL serves its paths without compiling (see PCL-COMPILE).
+(defvar *allow-code-generation* t)
+
+(define-condition code-generation-forbidden (error) ()
+  (:report
+   (lambda (condition stream)
+     (declare (ignore condition))
+     (format stream "~@<Code generation is forbidden in this image: ~S is ~S.~:@>"
+             '*allow-code-generation* nil))))
+
 ;;; Allocate a code component with BOXED words in the header
 ;;; followed by UNBOXED bytes of raw data.
 ;;; BOXED must be the exact count of boxed words desired. No adjustments
@@ -188,6 +203,8 @@
 ;;; and we should acquire the Lisp one around the entire body of this function.
 (defun allocate-code-object (space boxed unboxed)
   (declare (ignorable space))
+  (unless *allow-code-generation*
+    (error 'code-generation-forbidden))
   (let* ((total-words
            (the (unsigned-byte 22) ; Enforce limit on total words as well
                 (align-up (+ boxed (ceiling unboxed n-word-bytes)) 2))))

@@ -602,16 +602,18 @@
         (%force-cache-flushes class))
       (setf (ctor-class ctor) class)
       (pushnew-in-ctors ctor class)
-      (multiple-value-bind (form locations names optimizedp)
-          (constructor-function-form ctor)
-        (setf (%funcallable-instance-fun ctor)
-              (apply (let ((*compiling-optimized-constructor* t))
-                       (pcl-compile `(lambda ,names ,form)
-                                    (if (ctor-safe-p ctor)
-                                        :safe
-                                        :unsafe)))
-                     locations)
-              (ctor-state ctor) (if optimizedp 'optimized 'fallback))))))
+      (if (not *allow-code-generation*)
+          (install-fallback-constructor ctor class)
+          (multiple-value-bind (form locations names optimizedp)
+              (constructor-function-form ctor)
+            (setf (%funcallable-instance-fun ctor)
+                  (apply (let ((*compiling-optimized-constructor* t))
+                           (pcl-compile `(lambda ,names ,form)
+                                        (if (ctor-safe-p ctor)
+                                            :safe
+                                            :unsafe)))
+                         locations)
+                  (ctor-state ctor) (if optimizedp 'optimized 'fallback)))))))
 
 (defun install-optimized-allocator (ctor)
   (with-world-lock ()
@@ -629,12 +631,36 @@
         (%force-cache-flushes class))
       (setf (ctor-class ctor) class)
       (pushnew-in-ctors ctor class)
-      (multiple-value-bind (form optimizedp)
-          (allocator-function-form ctor)
-        (setf (%funcallable-instance-fun ctor)
-              (let ((*compiling-optimized-constructor* t))
-                (pcl-compile form :unsafe))
-              (ctor-state ctor) (if optimizedp 'optimized 'fallback))))))
+      (if (not *allow-code-generation*)
+          (install-fallback-constructor ctor class)
+          (multiple-value-bind (form optimizedp)
+              (allocator-function-form ctor)
+            (setf (%funcallable-instance-fun ctor)
+                  (let ((*compiling-optimized-constructor* t))
+                    (pcl-compile form :unsafe))
+                  (ctor-state ctor) (if optimizedp 'optimized 'fallback)))))))
+
+;;; Without code generation, a constructor calls the generic
+;;; MAKE-INSTANCE, or ALLOCATE-INSTANCE, on its class, which checks
+;;; initargs and applies defaults as the compiled fallback does. It
+;;; keeps the FALLBACK state until UPDATE-CTORS resets it, so it is
+;;; built and counted once.
+(defun install-fallback-constructor (ctor class)
+  (note-clos-fallback)
+  (setf (%funcallable-instance-fun ctor)
+        (ecase (ctor-type ctor)
+          (ctor
+           (let ((initargs (ctor-initargs ctor)))
+             (lambda (&rest values)
+               (apply #'make-instance class
+                      (loop for (key value) on initargs by #'cddr
+                            collect key
+                            collect (if (constantp value)
+                                        (constant-form-value value)
+                                        (pop values)))))))
+          (allocator
+           (lambda () (allocate-instance class))))
+        (ctor-state ctor) 'fallback))
 ) ; end FLET
 
 (defun allocator-function-form (ctor)
@@ -1294,5 +1320,79 @@
                 invalid))))
     (when invalid-keys
       (initarg-error class invalid-keys))))
+
+;;;; Precomputing CLOS code for an image that will forbid code generation
+
+(defun precompute-clos (classes)
+  "Compile, while code generation is allowed, what CLOS paths on CLASSES
+would otherwise compile at their first use, so that an image saved
+afterwards serves them without SB-EXT:*ALLOW-CODE-GENERATION*: finalize
+CLASSES, install optimized constructors for the MAKE-INSTANCE call sites
+with a constant class among them, and give each generic function with a
+method specialized on one of them its final dfun, with its cache filled
+for the combinations of CLASSES its methods accept. A second call
+compiles nothing new, and leaves generic functions whose methods haven't
+changed alone. Return the number of generic functions and of
+constructors that were precomputed."
+  (unless *allow-code-generation*
+    (error "~S needs code generation, but ~S is ~S."
+           'precompute-clos '*allow-code-generation* nil))
+  (let ((classes (mapcar (lambda (class)
+                           (ensure-class-finalized
+                            (if (symbolp class) (find-class class) class)))
+                         classes))
+        (gfs '())
+        (updated 0)
+        (constructors 0))
+    (loop for ctor being the hash-values of *all-ctors*
+          for class-or-name = (ctor-class-or-name ctor)
+          for class = (if (symbolp class-or-name)
+                          (find-class class-or-name nil)
+                          class-or-name)
+          when (and (memq class classes) (eq (ctor-state ctor) 'initial))
+            do (ecase (ctor-type ctor)
+                 (ctor (install-optimized-constructor ctor))
+                 (allocator (install-optimized-allocator ctor)))
+               (incf constructors))
+    (dolist (class classes)
+      (dolist (method (specializer-direct-methods class))
+        (let ((gf (method-generic-function method)))
+          (when gf (pushnew gf gfs)))))
+    (flet ((candidates (specializer)
+             ;; The classes an argument to a method with SPECIALIZER may
+             ;; have: the specializer and those of CLASSES below it.
+             (cond ((eql-specializer-p specializer)
+                    (list (class-of (eql-specializer-object specializer))))
+                   ((eq specializer *the-class-t*) (list specializer))
+                   (t (cons specializer
+                            (remove-if-not (lambda (class)
+                                             (and (neq class specializer)
+                                                  (memq specializer
+                                                        (class-precedence-list class))))
+                                           classes))))))
+      ;; As UPDATE-GF-DFUN, leave the generic functions whose
+      ;; discriminating function PCL computes specially alone.
+      (setf gfs (remove-if #'special-case-for-compute-discriminating-function-p gfs))
+      (dolist (gf gfs)
+        (let ((classes-list '()))
+          (dolist (method (generic-function-methods gf))
+            (let ((tuples (list '())))
+              (dolist (specializer (reverse (method-specializers method)))
+                (setf tuples (loop for class in (candidates specializer)
+                                   nconc (mapcar (lambda (tuple) (cons class tuple))
+                                                 tuples))))
+              (dolist (tuple tuples)
+                (pushnew tuple classes-list :test #'equal))))
+          ;; Updating the dfun drops what calls have added since, such
+          ;; as CALL-NEXT-METHOD checker methods, so a generic function
+          ;; whose methods and classes haven't changed is left alone.
+          (let ((key (cons (generic-function-methods gf) classes-list)))
+            (unless (equal key (plist-value gf 'precompute-clos))
+              (multiple-value-bind (dfun cache info)
+                  (make-final-dfun-internal gf classes-list)
+                (update-dfun gf dfun cache info))
+              (setf (plist-value gf 'precompute-clos) key)
+              (incf updated))))))
+    (values updated constructors)))
 
 ;;; end of ctor.lisp

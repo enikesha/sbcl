@@ -179,16 +179,25 @@
                      nil
                      (cons orig-methods cnm-methods)))
          (lambda-list (%cnm-checker-lambda-list nreq))
-         (lambda (make-method-lambda
-                  generic-function
-                  (class-prototype (generic-function-method-class
-                                    generic-function))
-                  `(lambda ,lambda-list
-                     (declare (ignore ,@(remove '&rest lambda-list))
-                              (optimize (speed 3) (debug 0) (safety 0)))
-                     ',result)
-                  nil))
-         (function (pcl-compile lambda :safe))
+         (function
+           (if *allow-code-generation*
+               (pcl-compile (make-method-lambda
+                             generic-function
+                             (class-prototype (generic-function-method-class
+                                               generic-function))
+                             `(lambda ,lambda-list
+                                (declare (ignore ,@(remove '&rest lambda-list))
+                                         (optimize (speed 3) (debug 0) (safety 0)))
+                                ',result)
+                             nil)
+                            :safe)
+               ;; Without code generation, a method function of the
+               ;; arguments and the next methods that returns RESULT.
+               (progn
+                 (note-clos-fallback)
+                 (lambda (args next-methods)
+                   (declare (ignore args next-methods))
+                   result))))
          (specializers (append (method-specializers (first orig-methods))
                                (method-specializers (first cnm-methods))))
          (method (make-instance 'standard-method
